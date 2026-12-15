@@ -1,0 +1,221 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace Dandi
+{
+    /// <summary>창 없이 기능 시험: DandiSong.exe --selftest 결과.txt</summary>
+    static class SelfTest
+    {
+        const int SR = Wav.SR;
+
+        /// <summary>가짜 노래: 도레미 멜로디를 일부러 음정(±20~45센트)·박자(±50ms) 틀리게, 떨림 포함 '아~' 소리로</summary>
+        public static float[] FakeVoice(out double[] truthMidi, double seconds, int seed = 3, double bpm = 100)
+        {
+            var r = new Random(seed); int n = (int)(seconds * SR); var y = new float[n];
+            truthMidi = new double[n / PitchTrack.Hop + 1];
+            int[] mel = { 60, 62, 64, 65, 67, 65, 64, 62, 60, 64, 67, 72, 71, 69, 67, 65 };
+            double beat = 60.0 / bpm; double ph = 0;
+            for (int k = 0; ; k++)
+            {
+                double t0 = 0.3 + k * beat + (k == 0 ? 0 : (r.NextDouble() * 2 - 1) * 0.05), dur = beat * 0.88;
+                if (t0 + dur > seconds - 0.1) break;
+                double baseMidi = mel[k % mel.Length] + (r.Next(2) == 0 ? -1 : 1) * (0.2 + r.NextDouble() * 0.25);
+                int a = (int)(t0 * SR), b = (int)((t0 + dur) * SR);
+                for (int i = a; i < b && i < n; i++)
+                {
+                    double t = (i - a) / (double)SR;
+                    double vib = t > 0.25 ? 0.25 * Math.Sin(2 * Math.PI * 5.5 * t) * Math.Min(1, (t - 0.25) * 5) : 0;
+                    double m = baseMidi + vib, f = Dsp.Hz(m);
+                    ph += 2 * Math.PI * f / SR;
+                    double v = 0; for (int h = 1; h * f < 5000; h++) v += Math.Sin(h * ph) / Math.Pow(h, 1.1);
+                    double env = Math.Min(1, t / 0.03) * Math.Min(1, (dur - t) / 0.04);
+                    y[i] = (float)(v * env * 0.18);
+                    if (i % PitchTrack.Hop == 0) truthMidi[i / PitchTrack.Hop] = m;
+                }
+            }
+            // '아' 모음 모양(포먼트)과 약한 잡음
+            foreach (var bq in new[] { Biquad.Peak(700, 2.5, 12), Biquad.Peak(1220, 3, 9), Biquad.Peak(2600, 4, 7), Biquad.LowPass(6000, 0.7) })
+                for (int i = 0; i < n; i++) y[i] = bq.Run(y[i]);
+            for (int i = 0; i < n; i++) y[i] += (float)((r.NextDouble() * 2 - 1) * 0.002);
+            return Dsp.Normalize(y, -3);
+        }
+
+        public static int Run(string outPath)
+        {
+            var sb = new StringBuilder(); int fail = 0, pass = 0;
+            void Check(string name, bool ok, string detail) { sb.AppendLine((ok ? "통과 " : "실패 ") + name + " — " + detail); if (ok) pass++; else fail++; }
+            void Try(string name, Action a) { try { a(); } catch (Exception ex) { Check(name, false, "오류: " + ex.GetType().Name + " " + ex.Message); } }
+            var sw = Stopwatch.StartNew();
+            sb.AppendLine("단디 노래만들기 v" + Program.Version + " 자체 시험  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            var tmp = Path.Combine(Path.GetTempPath(), "DandiSong_test"); Directory.CreateDirectory(tmp);
+
+            var x = FakeVoice(out var truth, 12);
+            Wav.Write(Path.Combine(tmp, "가짜노래_원본.wav"), x);
+
+            Try("WAV 저장·읽기", () =>
+            {
+                var p = Path.Combine(tmp, "rt.wav"); Wav.Write(p, x); var y = Wav.Read(p);
+                double err = 0; for (int i = 0; i < x.Length; i++) err = Math.Max(err, Math.Abs(x[i] - y[i]));
+                Wav.Write(p, x, 48000); var z = Wav.Read(p); // 48kHz라고 적힌 파일 → 44.1kHz로 바뀌어야
+                Check("WAV 저장·읽기", y.Length == x.Length && err < 1e-3 && Math.Abs(z.Length - x.Length * 44100.0 / 48000) < 5, $"길이 {y.Length}, 최대 차이 {err:0.00000}, 48k→44.1k 길이 {z.Length}");
+            });
+
+            PitchTrack pt = null;
+            Try("음 높이 찾기(YIN)", () =>
+            {
+                var t = Stopwatch.StartNew(); pt = Dsp.Yin(x); t.Stop();
+                var diffs = new List<double>(); int miss = 0, tv = 0;
+                for (int i = 0; i < Math.Min(pt.Frames, truth.Length); i++)
+                {
+                    if (truth[i] <= 0) continue; tv++;
+                    if (pt.F0[i] <= 0) { miss++; continue; }
+                    diffs.Add(Math.Abs(Dsp.Midi(pt.F0[i]) - truth[i]) * 100);
+                }
+                diffs.Sort(); double med = diffs.Count > 0 ? diffs[diffs.Count / 2] : 999;
+                Check("음 높이 찾기(YIN)", med < 15 && miss < tv * 0.15, $"가운데 오차 {med:0.0}센트, 놓친 칸 {miss}/{tv}, {t.ElapsedMilliseconds}ms(12초 노래)");
+            });
+
+            Try("음정 보정(로봇 100%)", () =>
+            {
+                var o = new Dsp.TuneOptions { Key = 0, Scale = Dsp.Major, Strength = 1, RetuneMs = 0, KeepVibrato = false };
+                var y = Dsp.PitchCorrect(x, o, out double b, out double a);
+                Wav.Write(Path.Combine(tmp, "가짜노래_음정보정_로봇.wav"), y);
+                Check("음정 보정(로봇 100%)", b > 15 && a < 8 && y.Length == x.Length, $"평균 어긋남 {b:0.0} → {a:0.0}센트");
+            });
+            Try("음정 보정(자연스럽게)", () =>
+            {
+                var o = new Dsp.TuneOptions { Key = 0, Scale = Dsp.Major, Strength = 0.7, RetuneMs = 40, KeepVibrato = true };
+                var y = Dsp.PitchCorrect(x, o, out double b, out double a);
+                Wav.Write(Path.Combine(tmp, "가짜노래_음정보정_자연.wav"), y);
+                int bad = 0, tot = 0;
+                for (int i = 0; i + 4410 < x.Length; i += 4410)
+                {
+                    double ex = 0, ey = 0; for (int j = i; j < i + 4410; j++) { ex += x[j] * x[j]; ey += y[j] * y[j]; }
+                    if (ex < 1e-3) continue; tot++; double r = Math.Sqrt(ey / ex); if (r < 0.6 || r > 1.6) bad++;
+                }
+                Check("음정 보정 소리 크기 유지", bad <= tot / 20, $"0.1초 칸 {tot}개 중 크기가 크게 변한 칸 {bad}개");
+                Check("음정 보정(자연스럽게)", a < b * 0.75, $"평균 어긋남 {b:0.0} → {a:0.0}센트 (떨림은 남김)");
+            });
+            Try("음 높이 바꾸기 +2반음", () =>
+            {
+                var y = Dsp.Transpose(x, 2); double d = MedianShift(x, y);
+                Check("음 높이 바꾸기 +2반음", Math.Abs(d - 200) < 25, $"바뀐 양 {d:0}센트 (목표 200)");
+            });
+            Try("목소리 톤(포먼트)", () =>
+            {
+                var y = Dsp.Transpose(x, 0, 3); double d = MedianShift(x, y);
+                Wav.Write(Path.Combine(tmp, "가짜노래_톤가늘게.wav"), y);
+                Check("목소리 톤(포먼트)", Math.Abs(d) < 25 && !y.Any(float.IsNaN), $"음 높이 변화 {d:0}센트 (0에 가까워야)");
+            });
+            Try("속도 바꾸기 125%", () =>
+            {
+                var y = Dsp.TimeStretch(x, 1.25); double d = MedianShift(x, y, 1.25);
+                Check("속도 바꾸기 125%", Math.Abs(y.Length - x.Length / 1.25) < 10 && Math.Abs(d) < 25, $"길이 {x.Length / (double)SR:0.00}초 → {y.Length / (double)SR:0.00}초, 음 높이 변화 {d:0}센트");
+            });
+            Try("박자 맞추기", () =>
+            {
+                var on = Dsp.Onsets(x); double before = Dsp.TimingError(on, 100, 1);
+                var y = Dsp.Quantize(x, 100, 1, 1.0, -1, out var res);
+                var on2 = Dsp.Onsets(y); double after = Dsp.TimingError(on2, 100, 1);
+                Wav.Write(Path.Combine(tmp, "가짜노래_박자맞춤.wav"), y);
+                Check("박자 맞추기", on.Count >= 12 && after < before * 0.6, $"음 시작 {on.Count}개 찾음, 박자 어긋남 {before:0}ms → {after:0}ms (옮긴 음 {res.Moved}개)");
+            });
+            Try("음색(EQ·컴프·치찰음·더블링·메아리·울림)", () =>
+            {
+                var y = Dsp.Eq(x, 80, 2, -1, 3, 2); y = Dsp.DeEss(y, 5); y = Dsp.Compress(y, -20, 3); y = Dsp.Doubler(y, 0.3); y = Dsp.Delay(y, 300, 0.3, 0.2); y = Dsp.Reverb(y, 0.5, 0.5, 0.2);
+                y = Dsp.Gate(y, -50); y = Dsp.Normalize(y, -1);
+                Wav.Write(Path.Combine(tmp, "가짜노래_음색.wav"), y);
+                Check("음색(EQ·컴프·치찰음·더블링·메아리·울림)", !y.Any(v => float.IsNaN(v) || float.IsInfinity(v)) && Math.Abs(Dsp.Db(Dsp.Peak(y)) + 1) < 0.1 && y.Length == x.Length, $"최대 {Dsp.Db(Dsp.Peak(y)):0.0}dB, 깨진 값 없음");
+            });
+            Try("구간만 편집", () =>
+            {
+                var y = MainForm.ApplyRegion(x, SR * 2, SR * 4, s => Dsp.Gain(s, -6), true);
+                var z = MainForm.ApplyRegion(x, SR * 2, SR * 4, s => Dsp.TimeStretch(s, 2), false);
+                bool outside = y.Take(SR).SequenceEqual(x.Take(SR));
+                Check("구간만 편집", y.Length == x.Length && outside && Math.Abs(z.Length - (x.Length - SR)) < 20, $"같은 길이 편집 {y.Length}, 바깥 그대로 {outside}, 길이 바뀌는 편집 {z.Length}");
+            });
+            Try("녹음 분석(키·음역·빠르기)", () =>
+            {
+                var a = Dsp.Analyze(x);
+                bool keyOk = (a.Key == 0 && !a.IsMinor) || (a.Key == 9 && a.IsMinor) || (a.Key == 7 && !a.IsMinor);
+                Check("녹음 분석(키·음역·빠르기)", keyOk && a.LowMidi >= 58 && a.HighMidi <= 74 && a.Bpm > 0, $"키 {a.KeyText}, 음역 {Dsp.NoteName(a.LowMidi)}~{Dsp.NoteName(a.HighMidi)}, 어긋남 {a.CentsOff:0}센트, 빠르기 {a.Bpm:0}BPM(실제 100), 잡음 {a.NoiseDb:0}dB");
+            });
+
+            string lyr = null;
+            Try("작사(키워드)", () =>
+            {
+                lyr = Lyricist.Write(new Lyricist.Options { Keywords = "바다, 첫사랑, 여름", Mood = "설렘", Genre = "발라드", Structure = Lyricist.Structures[2], Seed = 1 });
+                var lines = lyr.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+                bool hasKey = lyr.Contains("바다"), secs = lyr.Contains("[1절]") && lyr.Contains("[후렴]") && lyr.Contains("[브릿지]");
+                bool josa = !lyr.Contains("바다을") && !lyr.Contains("바다이 ") && !lyr.Contains("첫사랑를") && !lyr.Contains("{");
+                var tr = Lyricist.Write(new Lyricist.Options { Keywords = "고향", Mood = "슬픔", Genre = "트로트", Seed = 2 });
+                Check("작사(키워드)", hasKey && secs && josa && lines.Count >= 20 && tr.Contains("고향이여"), $"{lines.Count}줄, 키워드 들어감 {hasKey}, 구간 {secs}, 조사 맞음 {josa}, 트로트 '고향이여' {tr.Contains("고향이여")}");
+                File.WriteAllText(Path.Combine(tmp, "가사_예시.txt"), lyr + "\n\n----- 트로트 -----\n" + tr, new UTF8Encoding(true));
+            });
+
+            Try("작곡(장르 8개)", () =>
+            {
+                var res = new List<string>(); bool ok = true;
+                foreach (var g in Composer.Genres)
+                {
+                    var s = Composer.Compose(new SongIdea { Genre = g, Mood = "밝음", Length = "짧게(약 1분)", Seed = 1 });
+                    var w = Composer.Render(s);
+                    double secs = w.Length / (double)SR, expect = (s.TotalBars * 4 + 2) * s.SecPerBeat;
+                    bool good = s.Melody.Count > 10 && s.Drums.Count > 0 && Math.Abs(secs - expect) < 0.5 && Dsp.Peak(w) > 0.5 && !w.Any(float.IsNaN);
+                    ok &= good; res.Add($"{g} {s.Bpm}BPM {secs:0}초{(good ? "" : "(문제)")}");
+                    if (g == "발라드" || g == "댄스팝" || g == "트로트") Wav.Write(Path.Combine(tmp, "작곡_" + g + ".wav"), w);
+                }
+                Check("작곡(장르 8개)", ok, string.Join(", ", res));
+            });
+            Try("가사에 멜로디 붙이기 + MIDI", () =>
+            {
+                var s = Composer.Compose(new SongIdea { Genre = "발라드", Mood = "설렘", Lyrics = lyr, Seed = 1 });
+                int syl = lyr.Split('\n').Where(l => !l.Trim().StartsWith("[")).Sum(l => Composer.Syllables(l).Count);
+                int notes = s.Melody.Count(n => n.Syl != null);
+                var p = Path.Combine(tmp, "작곡_가사멜로디.mid"); Composer.SaveMidi(s, p);
+                var b = File.ReadAllBytes(p);
+                bool midiOk = Encoding.ASCII.GetString(b, 0, 4) == "MThd" && Encoding.ASCII.GetString(b, 14, 4) == "MTrk" && b[11] == 5;
+                Wav.Write(Path.Combine(tmp, "작곡_가사멜로디.wav"), Composer.Render(s));
+                File.WriteAllText(Path.Combine(tmp, "작곡_코드표.txt"), s.Summary + "\n\n" + s.Chart, new UTF8Encoding(true));
+                bool overlap = false; var mel = s.Melody.OrderBy(n => n.Beat).ToList();
+                for (int i = 1; i < mel.Count; i++) if (mel[i].Beat < mel[i - 1].Beat + 0.01) overlap = true;
+                Check("가사에 멜로디 붙이기 + MIDI", notes == syl && midiOk && !overlap && s.Chart.Contains("♪"), $"가사 {syl}글자 → 음 {notes}개, MIDI {b.Length}바이트 트랙 5개 {midiOk}, 겹친 음 없음 {!overlap}");
+            });
+            Try("직접 코드·아이디어 읽기", () =>
+            {
+                var idea = new SongIdea(); var notes = new List<string>();
+                Composer.ReadIdeaText("비 오는 날 혼자 걷는 잔잔한 발라드, 여자 목소리", idea, notes);
+                idea.CustomChords = "Am F C G";
+                var s = Composer.Compose(idea);
+                bool chords = s.Sections[1].Chords.Take(4).SequenceEqual(new[] { "Am", "F", "C", "G" });
+                var ci = new SongIdea(); var cn = ClaudeCli.ApplyIdea("장르=시티팝;분위기=설렘;빠르기=104;키=D;단조=아니오;코드=Dmaj7 Bm7 Em7 A7\n밤 드라이브 느낌", ci);
+                Check("직접 코드·아이디어 읽기", idea.Genre == "발라드" && idea.Voice == "여자" && chords && ci.Genre == "시티팝" && ci.Bpm == 104 && ci.Key == 2, $"아이디어→ {idea.Genre}/{idea.Mood}/{idea.Voice}, 코드 {string.Join(" ", s.Sections[1].Chords.Take(4))}, 클로드 답 읽기 {string.Join(",", cn)}");
+            });
+            Try("메트로놈", () => { var m = Composer.Metronome(120, 2); Check("메트로놈", Math.Abs(m.Length - 4 * SR) < 5 && Dsp.Peak(m) > 0.3, $"{m.Length / (double)SR:0.00}초"); });
+            Try("마이크 목록", () => { var d = WinMM.InputDevices(); Check("마이크 목록", true, d.Count + "개: " + string.Join(", ", d)); });
+            Try("클로드 찾기", () => { var c = ClaudeCli.FindExe(); Check("클로드 찾기", true, c ?? "없음(내장 작사만 됨)"); });
+
+            sw.Stop();
+            sb.AppendLine($"\n결과: 통과 {pass} · 실패 {fail} · {sw.Elapsed.TotalSeconds:0.0}초");
+            sb.AppendLine("시험 소리 파일: " + tmp);
+            File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(true));
+            return fail == 0 ? 0 : 1;
+        }
+
+        /// <summary>두 소리의 음 높이 차이(센트, 가운데값). stretch: y가 몇 배 빨라졌는지</summary>
+        static double MedianShift(float[] x, float[] y, double stretch = 1)
+        {
+            var a = Dsp.Yin(x); var b = Dsp.Yin(y); var d = new List<double>();
+            for (int i = 0; i < a.Frames; i++)
+            {
+                int j = (int)Math.Round(i / stretch); if (j >= b.Frames) break;
+                if (a.F0[i] > 0 && b.F0[j] > 0) d.Add((Dsp.Midi(b.F0[j]) - Dsp.Midi(a.F0[i])) * 100);
+            }
+            d.Sort(); return d.Count > 0 ? d[d.Count / 2] : 9999;
+        }
+    }
+}
