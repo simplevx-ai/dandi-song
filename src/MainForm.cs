@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 namespace Dandi
 {
-    class MainForm : Form
+    partial class MainForm : Form
     {
         static readonly Color Navy = Color.FromArgb(0x16, 0x28, 0x48), Mint = Color.FromArgb(0x64, 0xE2, 0xC8), Blue = Color.FromArgb(0x26, 0x71, 0xD9),
             Soft = Color.FromArgb(0xF3, 0xF6, 0xFA), Gray = Color.FromArgb(0x5B, 0x67, 0x7A), Red = Color.FromArgb(0xD9, 0x3A, 0x3A);
@@ -44,14 +44,14 @@ namespace Dandi
         public MainForm()
         {
             Text = "단디 노래만들기 v" + Program.Version + " · 무료 · 만든이 단디";
-            Font = F; BackColor = Color.White; Size = new Size(1280, 900); MinimumSize = new Size(1080, 760);
+            Font = F; BackColor = Color.White; Size = new Size(1280, Math.Max(860, Math.Min(980, Screen.PrimaryScreen.WorkingArea.Height))); MinimumSize = new Size(1080, 760);
             StartPosition = FormStartPosition.CenterScreen; KeyPreview = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             var claudeDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "클로드");
             outDir = Directory.Exists(claudeDir) ? Path.Combine(claudeDir, "제작물", "노래") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "단디노래만들기");
             settingsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DandiSong", "settings.txt");
             Build();
-            LoadSettings();
+            LoadSettings(); KaraokeRefresh();
             tick = new Timer { Interval = 40 }; tick.Tick += (s, e) => OnTick(); tick.Start();
             InitDevices();
             FormClosing += (s, e) => { try { rec?.Stop(); player.Stop(); devWatch?.Dispose(); if (ShowInTaskbar) SaveSettings(); } catch { } };
@@ -143,7 +143,7 @@ namespace Dandi
             cboMic = Combo(230); try { foreach (var d in WinMM.InputDevices()) cboMic.Items.Add(d); } catch { }
             if (cboMic.Items.Count == 0) cboMic.Items.Add("(마이크 없음)"); cboMic.SelectedIndex = 0;
             Tip(cboMic, "녹음할 마이크를 고릅니다. 헤드셋 마이크나 USB 마이크가 있으면 그걸 고르세요.");
-            cboBacking = Combo(250, "반주 없이 (목소리만)", "작곡 탭 반주 + 가이드 멜로디", "작곡 탭 반주만", "메트로놈 (박자 소리)", "파일에서 반주 열기…");
+            cboBacking = Combo(250, "반주 없이 (목소리만)", "작곡 반주 + AI 가이드", "작곡 탭 반주만", "메트로놈 (박자 소리)", "파일에서 반주 열기…");
             cboBacking.SelectedIndexChanged += (s, e) => { if (cboBacking.SelectedIndex == 4 && fileBacking == null) PickBackingFile(); UpdateGrid(); };
             Tip(cboBacking, "녹음할 때 같이 틀 소리입니다. 작곡 탭에서 반주를 만들면 여기서 고를 수 있어요. 가이드 멜로디는 따라 부를 음을 피리 소리로 알려 줍니다.");
             chkWithBacking = new CheckBox { Text = "들을 때 반주도 같이", AutoSize = true, Checked = true, Margin = new Padding(8, 9, 3, 3) };
@@ -155,7 +155,9 @@ namespace Dandi
             lblTime = L("0:00.0", true, Navy);
             bar2.Controls.AddRange(new Control[] { L("마이크"), cboMic, L("녹음 때 반주"), cboBacking, chkWithBacking, chkPitch, L("입력"), level, lblTime });
 
-            wave = new WaveView { Dock = DockStyle.Top, Height = 230 };
+            var bar3 = GuideBar();
+            kv = new KaraokeView { Dock = DockStyle.Top, Height = 104 }; Tip(kv, "작사한 가사가 보입니다. 작곡한 반주로 녹음하거나 AI 가이드를 틀면 노래방처럼 지금 부를 줄·글자가 밝아져요.");
+            wave = new WaveView { Dock = DockStyle.Top, Height = 170 };
             wave.SelectionChanged += UpdateSel;
             Tip(wave, "마우스로 끌어서 고친 구간을 고르세요. 고르지 않으면 전체에 적용됩니다. 휠로 확대·축소, 클릭한 자리부터 듣기.");
             var selBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(4, 2, 4, 2) };
@@ -166,7 +168,7 @@ namespace Dandi
 
             var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 760, FixedPanel = FixedPanel.Panel2, BackColor = Color.White };
             editTabs = new TabControl { Dock = DockStyle.Fill, Font = FB };
-            editTabs.TabPages.Add(TunePage()); editTabs.TabPages.Add(TimePage()); editTabs.TabPages.Add(TonePage()); editTabs.TabPages.Add(CleanPage()); editTabs.TabPages.Add(PackPage());
+            editTabs.TabPages.Add(QuickPage()); editTabs.TabPages.Add(VibePage()); editTabs.TabPages.Add(TunePage()); editTabs.TabPages.Add(TimePage()); editTabs.TabPages.Add(TonePage()); editTabs.TabPages.Add(CleanPage()); editTabs.TabPages.Add(PackPage());
             split.Panel1.Controls.Add(editTabs);
             var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 0, 4, 4) };
             advice = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Soft, BorderStyle = BorderStyle.None, Font = F, Text = "여기에 내 녹음 분석과 추천 설정이 나옵니다.\n\n녹음하거나 파일을 열면 자동으로 분석해요." };
@@ -176,7 +178,7 @@ namespace Dandi
             aBar.Controls.AddRange(new Control[] { bAna, bAuto });
             right.Controls.Add(advice); right.Controls.Add(aBar);
             split.Panel2.Controls.Add(right);
-            pg.Controls.Add(split); pg.Controls.Add(selBar); pg.Controls.Add(wave); pg.Controls.Add(bar2); pg.Controls.Add(bar);
+            pg.Controls.Add(split); pg.Controls.Add(selBar); pg.Controls.Add(wave); pg.Controls.Add(kv); pg.Controls.Add(bar3); pg.Controls.Add(bar2); pg.Controls.Add(bar);
             pg.Layout += (s, e) => { try { split.SplitterDistance = Math.Max(500, split.Width - 350); } catch { } };
             return pg;
         }
@@ -320,7 +322,7 @@ namespace Dandi
 
             var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 620 };
             txtLyrics = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, Font = new Font("Malgun Gothic", 12f), AcceptsReturn = true };
-            txtLyrics.TextChanged += (s, e) => txtCount.Text = Lyricist.CountReport(txtLyrics.Text).Replace("\n", "\r\n");
+            txtLyrics.TextChanged += (s, e) => { txtCount.Text = Lyricist.CountReport(txtLyrics.Text).Replace("\n", "\r\n"); if (song == null) KaraokeRefresh(); };
             Tip(txtLyrics, "가사를 마음대로 고쳐 써도 됩니다. [1절] [후렴] 같은 대괄호 이름은 작곡할 때 구간 나누기에 써요.");
             var lp = new Panel { Dock = DockStyle.Fill }; lp.Controls.Add(txtLyrics);
             var lbar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true };
@@ -407,6 +409,12 @@ namespace Dandi
 "  · MIDI: 악보 같은 파일. 다른 음악 프로그램에서 열어 악기를 바꿀 수 있어요.\n\n" +
 "■ 단축키\n  · 스페이스바: 듣기/정지    · Ctrl+Z: 되돌리기    · Ctrl+Y: 다시    · 마우스 휠: 파형 확대·축소\n\n" +
 "■ 저장 위치\n  " + outDir + "\n\n" +
+"■ v0.2.0 새 기능\n  · 녹음 화면 위 가사 칸: 작사한 가사가 크게 보이고, 작곡한 반주로 부르면 노래방처럼 지금 줄·글자가 밝아져요.\n" +
+"  · 🤖 AI가 먼저 불러 주기: 가사를 멜로디대로 AI가 먼저 불러 줘요. PC 안에서 만드는 '흥얼거리는 기계 목소리'라 음 높이·박자는 정확하지만 발음은 또렷하지 않아요.\n" +
+"  · 같이 틀 소리: 반주·AI 가이드·멜로디·박자 소리를 녹음 중에도 켜고 끌 수 있어요('녹음 때 반주'를 '작곡 반주 + AI 가이드'로).\n" +
+"  · ⚡ 한 번 누르기: 음정 살짝/딱, 박자, 밝게, 따뜻하게, 노래방 울림, 잡음, 크기, 숨소리, 앞뒤 자르기, 한 키 올리기/내리기.\n" +
+"  · 🎨 느낌별 음색 8개: 통기타 포크·맑은 발라드·트로트·R&B·락·라디오·속삭임·몽환. 특정 가수 흉내가 아니라 분위기 묶음이에요.\n" +
+"  · ⚠ 이미 녹음된 노래 파일을 열어 바꿀 수 있어요. 남이 부른 곡이라면 개인 연습용으로만 쓰고 바꾼 결과는 공개하지 마세요.\n\n" +
 "■ 알아 두기\n  · 이 프로그램은 PC 안에서만 소리를 처리합니다. 녹음이 인터넷으로 나가지 않아요.\n" +
 "  · 클로드 버튼은 이 PC에 로그인된 Claude Code를 씁니다(사장님 구독, 따로 돈·키 없음). 가사·아이디어 글만 보냅니다.\n" +
 "  · 지금은 WAV 파일만 열 수 있어요(MP3는 다음 버전).";
@@ -418,7 +426,7 @@ namespace Dandi
         {
             switch (cboBacking.SelectedIndex)
             {
-                case 1: return songFull;
+                case 1: return MixParts();
                 case 2: return songBack;
                 case 3: return Composer.Metronome((int)numBpm.Value, 200);
                 case 4: return fileBacking;
@@ -426,16 +434,17 @@ namespace Dandi
             }
         }
 
-        void StartRec()
+        async void StartRec()
         {
             if (busy || rec != null) return;
             StopPlay();
             if (cboBacking.SelectedIndex is 1 or 2 && song == null) { Msg("작곡 탭에서 반주를 먼저 만들거나, '반주 없이'를 고르세요."); return; }
+            if (cboBacking.SelectedIndex == 1 && chkPGuide.Checked && !await EnsureSing()) return;
             var bk = SelectedBacking();
             rec = new Recorder();
             if (!rec.Start(cboMic.SelectedIndex, out string err)) { rec = null; Msg(err); return; }
             if (bk != null && !player.Play(bk, 0, out string perr)) SetStatus("반주를 틀 수 없어요: " + perr);
-            playBase = bk != null ? 0 : -1;
+            playBase = bk != null ? 0 : -1; kBase = bk != null && song != null && cboBacking.SelectedIndex is 1 or 2 ? 0 : -1;
             btnRec.Enabled = false; btnStopRec.Enabled = true; btnPlay.Enabled = false;
             SetStatus("● 녹음 중… 노래를 부르세요. 다 부르면 [■ 녹음 멈춤]" + (bk != null ? "  (반주 나오는 중 — 이어폰 추천)" : ""));
         }
@@ -443,7 +452,7 @@ namespace Dandi
         void StopRec()
         {
             if (rec == null) return;
-            var x = rec.Stop(); rec = null; player.Stop(); playBase = -1;
+            var x = rec.Stop(); rec = null; player.Stop(); playBase = -1; kBase = -1;
             btnRec.Enabled = true; btnStopRec.Enabled = false; btnPlay.Enabled = true; level.Value = 0;
             if (x.Length < SR / 2) { Msg("녹음이 너무 짧아요. 다시 해 주세요."); return; }
             PushUndo(); vocal = x; wave.ClearSel(); wave.ZoomAll(); wave.Cursor0 = 0;
@@ -464,9 +473,9 @@ namespace Dandi
             float pk = Dsp.Peak(mix); if (pk > 0.99f) mix = Dsp.Normalize(mix, -1);
             var seg = new float[Math.Max(1, e - s)]; Array.Copy(mix, s, seg, 0, Math.Min(seg.Length, mix.Length - s));
             if (!player.Play(seg, 0, out string err)) { Msg(err); return; }
-            playBase = s; playEnd = e;
+            playBase = s; playEnd = e; kBase = bk != null && song != null && cboBacking.SelectedIndex is 1 or 2 ? s : -1;
         }
-        void StopPlay() { player.Stop(); playBase = -1; wave.Playhead = -1; wave.Invalidate(); }
+        void StopPlay() { player.Stop(); playBase = -1; aiPlaying = false; if (rec == null) kBase = -1; wave.Playhead = -1; wave.Invalidate(); KaraokeTick(); }
 
         void PlaySong(bool withMelody)
         {
@@ -477,6 +486,8 @@ namespace Dandi
 
         void OnTick()
         {
+            KaraokeTick();
+            if (aiPlaying && !player.Playing) StopPlay();
             if (rec != null) { level.Value = (int)Math.Min(100, rec.Level * 100); lblTime.Text = WaveView.FormatTime(rec.Seconds); lblTime.ForeColor = rec.Level > 0.97 ? Red : Navy; return; }
             if (playBase >= 0 && tabs.SelectedIndex == 0)
             {
@@ -896,7 +907,7 @@ namespace Dandi
             try
             {
                 var r = await Task.Run(() => { var s = Composer.Compose(idea); return (s, Composer.Render(s, true, true), Composer.Render(s, true, false)); });
-                song = r.s; songFull = r.Item2; songBack = r.Item3;
+                song = r.s; songFull = r.Item2; songBack = r.Item3; songSing = null; KaraokeRefresh();
                 numBpm.Value = song.Bpm;
                 txtChart.Text = (song.Summary + "\r\n\r\n" + "멜로디 음역: " + (song.Melody.Count > 0 ? Dsp.NoteName(song.Melody.Min(n => n.Midi)) + " ~ " + Dsp.NoteName(song.Melody.Max(n => n.Midi)) : "-") + "\r\n\r\n" + song.Chart).Replace("\r\n", "\n").Replace("\n", "\r\n");
                 Busy(false, "✔ 작곡 끝: " + song.Summary + "  → [▶ 반주+멜로디]로 들어 보세요.");
@@ -1012,9 +1023,15 @@ namespace Dandi
             switch (what)
             {
                 case "edit": ShowAdvice(true); wave.SetSel(SR * 2, SR * 5); break;
-                case "tone": ShowAdvice(true); editTabs.SelectedIndex = 2; break;
-                case "time": ShowAdvice(true); editTabs.SelectedIndex = 1; break;
-                case "pack": ShowAdvice(true); editTabs.SelectedIndex = 4; break;
+                case "tone": ShowAdvice(true); editTabs.SelectedIndex = 4; break;
+                case "time": ShowAdvice(true); editTabs.SelectedIndex = 3; break;
+                case "pack": ShowAdvice(true); editTabs.SelectedIndex = 6; break;
+                case "vibe": ShowAdvice(true); editTabs.SelectedIndex = 1; break;
+                case "quick": ShowAdvice(true); editTabs.SelectedIndex = 0; break;
+                case "karaoke":
+                    tabs.SelectedIndex = 1; MakeLyrics(false); chkUseLyrics.Checked = true; await DoCompose(false); tabs.SelectedIndex = 0; cboBacking.SelectedIndex = 1;
+                    { var ls = Singer.LyricLines(song); if (ls.Count > 0) { var l0 = ls[0]; kv.Hold = true; kv.SetTime(l0.Notes[Math.Min(l0.Notes.Count - 1, 5)] + 0.05); } }
+                    break;
                 case "lyrics": tabs.SelectedIndex = 1; MakeLyrics(false); break;
                 case "compose": tabs.SelectedIndex = 1; MakeLyrics(false); tabs.SelectedIndex = 2; await DoCompose(false); break;
                 case "guide": tabs.SelectedIndex = 3; break;

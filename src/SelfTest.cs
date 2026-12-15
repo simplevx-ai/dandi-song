@@ -218,6 +218,66 @@ namespace Dandi
                     && m2.Contains("🔌 마이크 빠짐: 헤드셋 마이크(USB Audio)") && pick == 1 && pickLong == 0;
                 Check("연결·빠짐 알림 글", ok, "꽂을 때: " + string.Join(" / ", m1) + "  | 뺄 때: " + string.Join(" / ", m2) + $"  | 새 마이크 고르기 {pick}, 잘린 이름 맞춤 {pickLong}");
             });
+            // ───── v0.2.0 ─────
+            Try("느낌별 음색 8개", () =>
+            {
+                var x = FakeVoice(out _, 6, 5); var parts = new List<string>(); bool ok = true;
+                for (int i = 0; i < Extras.Vibes.Length; i++)
+                {
+                    var t0 = Stopwatch.StartNew(); var y = Extras.Vibe(x, i, Extras.Vibes[i].Rec); t0.Stop();
+                    double d = 0; for (int k = 0; k < x.Length; k++) d += Math.Abs(y[k] - x[k]); d /= x.Length;
+                    bool good = y.Length == x.Length && !y.Any(v => float.IsNaN(v) || Math.Abs(v) > 1.01f) && d > 0.003;
+                    ok &= good; parts.Add($"{i + 1}:{t0.ElapsedMilliseconds}ms/{d:0.000}");
+                    if (i == 0) Wav.Write(Path.Combine(tmp, "느낌_통기타.wav"), y);
+                }
+                var lo = Extras.Vibe(x, 3, 20); var hi = Extras.Vibe(x, 3, 120); double dl = 0, dh = 0;
+                for (int k = 0; k < x.Length; k++) { dl += Math.Abs(lo[k] - x[k]); dh += Math.Abs(hi[k] - x[k]); }
+                Check("느낌별 음색 8개", ok && dh > dl && Extras.Vibes.All(v => !v.Name.Contains("목소리 ")), string.Join(" ", parts) + $" · 세기 20%→120% 바뀜 {dl / x.Length:0.000}→{dh / x.Length:0.000}");
+            });
+            Try("한 번 누르기(자르기·숨소리)", () =>
+            {
+                var v = FakeVoice(out _, 6, 7); var x = new float[v.Length + 6 * SR]; Array.Copy(v, 0, x, 3 * SR, v.Length);
+                var r = new Random(1); for (int i = 0; i < x.Length; i++) x[i] += (float)((r.NextDouble() * 2 - 1) * 0.003);
+                var y = Extras.TrimSilence(x, out int st, out int en);
+                var b = Extras.BreathReduce(x, 12); double before = 0, after = 0; for (int i = SR / 2; i < 2 * SR; i++) { before += x[i] * x[i]; after += b[i] * b[i]; }
+                double redDb = 10 * Math.Log10(before / Math.Max(1e-12, after));
+                var e = Extras.Echo(v, 300);
+                Check("한 번 누르기(자르기·숨소리)", y.Length < x.Length * 0.7 && st > 2 * SR && redDb > 8 && e.Length == v.Length,
+                    $"자르기 {x.Length / (double)SR:0.0}초 → {y.Length / (double)SR:0.0}초, 숨소리 {redDb:0.0}dB 줄임, 울림 ok");
+            });
+            Try("AI 가이드 노래", () =>
+            {
+                var s = Composer.Compose(new SongIdea { Genre = "발라드", Mood = "설렘", Lyrics = "[1절]\n조용한 밤 작은 골목에 서서\n너를 기다려 별을 세어 보네\n[후렴]\n사랑해 오늘도 내일도", Seed = 1 });
+                var t0 = Stopwatch.StartNew(); var y = Singer.Sing(s); t0.Stop();
+                Wav.Write(Path.Combine(tmp, "AI가이드.wav"), y);
+                var pt = Dsp.Yin(y); double spb = s.SecPerBeat; int hit = 0, tot = 0;
+                foreach (var n in s.Melody.Where(m => m.Len * spb > 0.25))
+                {
+                    var fs = new List<double>(); int a = (int)((n.Beat * spb + 0.08) * SR / PitchTrack.Hop), bb = (int)(((n.Beat + n.Len) * spb - 0.06) * SR / PitchTrack.Hop);
+                    for (int f = a; f < bb && f < pt.F0.Length; f++) if (pt.F0[f] > 0) fs.Add(69 + 12 * Math.Log(pt.F0[f] / 440, 2));
+                    if (fs.Count == 0) continue; tot++; fs.Sort(); if (Math.Abs(fs[fs.Count / 2] - n.Midi) < 0.6) hit++;
+                }
+                Check("AI 가이드 노래", tot > 5 && hit >= tot * 0.85 && !y.Any(float.IsNaN), $"음 {tot}개 중 {hit}개 음 높이 맞음, {y.Length / (double)SR:0}초를 {t0.ElapsedMilliseconds}ms에 만듦");
+            });
+            Try("노래방 가사 줄", () =>
+            {
+                var s = Composer.Compose(new SongIdea { Genre = "발라드", Mood = "설렘", Lyrics = lyr, Seed = 1 });
+                var ls = Singer.LyricLines(s); bool order = true;
+                for (int i = 1; i < ls.Count; i++) if (ls[i].T0 < ls[i - 1].T0 || ls[i].T1 <= ls[i].T0) order = false;
+                int lines = lyr.Split('\n').Count(l => l.Trim().Length > 0 && !l.Trim().StartsWith("["));
+                Check("노래방 가사 줄", ls.Count == lines && order && ls.All(l => l.Notes.Count > 0), $"가사 {lines}줄 → {ls.Count}줄, 첫 줄 {(ls.Count > 0 ? ls[0].T0 : 0):0.0}초 '{(ls.Count > 0 ? ls[0].Text : "")}'");
+            });
+            Try("조사 과/와", () =>
+            {
+                var bad = new List<string>(); int seen = 0;
+                foreach (var seed in new[] { 1, 2, 3, 4, 5, 6 })
+                {
+                    var t = Lyricist.Write(new Lyricist.Options { Keywords = "라면, 바다, 친구, 별", Mood = "설렘", Genre = "발라드", Seed = seed });
+                    foreach (var w in new[] { "라면와", "바다과", "친구과", "별와" }) if (t.Contains(w)) bad.Add(w);
+                    foreach (var w in new[] { "라면과", "바다와", "친구와", "별과" }) if (t.Contains(w)) seen++;
+                }
+                Check("조사 과/와", bad.Count == 0, bad.Count == 0 ? $"받침 따라 과/와 맞음 (씨앗 6개, 맞게 쓴 곳 {seen})" : "틀림: " + string.Join(",", bad.Distinct()));
+            });
             Try("클로드 찾기", () => { var c = ClaudeCli.FindExe(); Check("클로드 찾기", true, c ?? "없음(내장 작사만 됨)"); });
 
             sw.Stop();

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -251,6 +251,16 @@ namespace Dandi
             hdr = Marshal.AllocHGlobal(hdrSize); Marshal.StructureToPtr(hd, hdr, false);
             WinMM.waveOutPrepareHeader(h, hdr, hdrSize); WinMM.waveOutWrite(h, hdr, hdrSize);
             return true;
+        }
+
+        /// <summary>재생 중에 앞으로 나올 소리를 바꿈(녹음 중 반주·가이드 켜고 끄기). 0.15초 뒤부터 반영</summary>
+        public void Rewrite(float[] x)
+        {
+            if (h == IntPtr.Zero || x == null) return;
+            int from = Math.Min(total, Position + Wav.SR * 15 / 100), n = total - from; if (n <= 0) return;
+            var s = new short[n * 2];
+            for (int i = 0; i < n; i++) { int k = StartSample + from + i; short v = k < x.Length ? Wav.ToShort(x[k]) : (short)0; s[2 * i] = v; s[2 * i + 1] = v; }
+            Marshal.Copy(s, 0, buf + from * 4, s.Length);
         }
 
         /// <summary>재생 시작부터 몇 번째 소리까지 나갔는지</summary>

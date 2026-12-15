@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -99,15 +99,13 @@ namespace Dandi
                 string Pick(string[] a) => a[r.Next(a.Length)];
                 t = t.Replace("{time}", Pick(bank.Time)).Replace("{place}", Pick(bank.Place)).Replace("{n}", Pick(bank.Noun)).Replace("{feel}", Pick(bank.Feel));
                 foreach (var (slot, w) in new[] { ("{k}", kk), ("{k2}", k2) })
-                    foreach (var j in new[] { "을/를", "이/가", "은/는", "와/과" })
-                    {
-                        var p = j.Split('/'); t = t.Replace(slot + "{" + p[0] + "}", J(w, j));
-                    }
+                    foreach (var (mk, j) in new[] { ("을", "을/를"), ("이", "이/가"), ("은", "은/는"), ("와", "과/와") })
+                        t = t.Replace(slot + "{" + mk + "}", J(w, j)); // 받침 있으면 앞(라면과), 없으면 뒤(바다와)
                 t = t.Replace("{k}", kk).Replace("{k2}", k2);
                 // 남은 조사 자리(예: {n}{이})
                 t = System.Text.RegularExpressions.Regex.Replace(t, @"(\S+)\{(을|이|은|와)\}", m =>
                 {
-                    string w = m.Groups[1].Value; string pair = m.Groups[2].Value switch { "을" => "을/를", "이" => "이/가", "은" => "은/는", _ => "와/과" };
+                    string w = m.Groups[1].Value; string pair = m.Groups[2].Value switch { "을" => "을/를", "이" => "이/가", "은" => "은/는", _ => "과/와" };
                     return J(w, pair);
                 });
                 return t;
