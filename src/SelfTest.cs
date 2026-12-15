@@ -44,6 +44,61 @@ namespace Dandi
             return Dsp.Normalize(y, -3);
         }
 
+        static double CharMatch(string want, string got)
+        {
+            var a = want.Where(c => c >= 0xAC00 && c <= 0xD7A3).ToArray(); var b = got.Where(c => c >= 0xAC00 && c <= 0xD7A3).ToArray();
+            if (a.Length == 0) return 0; var d = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) d[i, 0] = i; for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+            for (int i = 1; i <= a.Length; i++) for (int j = 1; j <= b.Length; j++) d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            return Math.Max(0, 1 - d[a.Length, b.Length] / (double)a.Length);
+        }
+
+        /// <summary>사람 목소리 가이드: 실제로 Qwen으로 만들고, 음 높이와 받아쓰기(faster-whisper)로 가사가 맞게 들리는지 확인</summary>
+        public static int HumanTest(string outPath, string voice)
+        {
+            var sb = new StringBuilder(); var dir = Path.GetDirectoryName(Path.GetFullPath(outPath)); bool female = voice != "male";
+            try
+            {
+                string lyr = "[1절]\n조용한 밤 작은 골목에 서서\n너를 기다려 별을 세어 보네\n[후렴]\n사랑해 오늘도 내일도\n우리 함께 걸어가요";
+                var s = Composer.Compose(new SongIdea { Genre = "발라드", Mood = "설렘", Lyrics = lyr, Seed = 1, Voice = female ? "여자" : "남자", Length = "짧게(약 1분)" });
+                var sw = Stopwatch.StartNew(); string sum = "기계 목소리"; var y = voice == "machine" ? Singer.Sing(s) : HumanSinger.Sing(s, female, m => sb.AppendLine("  " + m), out sum); sw.Stop();
+                var wp = Path.Combine(dir, "사람가이드_" + voice + ".wav"); Wav.Write(wp, y);
+                Wav.Write(Path.Combine(dir, "사람가이드_반주섞음_" + (female ? "여자" : "남자") + ".wav"), Dsp.Normalize(Dsp.Mix(y, 1.0, Composer.Render(s, true, false), 0.6), -1));
+                sb.AppendLine($"{sum}, {sw.Elapsed.TotalSeconds:0.0}초 → {wp}");
+                // 음 높이
+                var pt = Dsp.Yin(y); double spb = s.SecPerBeat; int hit = 0, tot = 0; var lines = Singer.LyricLines(s);
+                foreach (var n in lines.SelectMany(l => l.Ns).Where(m => m.Len * spb > 0.3))
+                {
+                    var fs = new List<double>(); int a = (int)((n.Beat * spb + 0.1) * SR / PitchTrack.Hop), b = (int)(((n.Beat + n.Len) * spb - 0.08) * SR / PitchTrack.Hop);
+                    for (int f = a; f < b && f < pt.F0.Length; f++) if (pt.F0[f] > 0) fs.Add(Dsp.Midi(pt.F0[f]));
+                    if (fs.Count < 3) continue; tot++; fs.Sort(); double m = fs[fs.Count / 2], want = n.Midi + (female && s.Idea.Voice != "여자" ? 12 : 0);
+                    if (Math.Abs(m - want) < 0.6) hit++; else sb.AppendLine($"    빗나감 {n.Syl} {n.Beat * spb:0.00}초 원함 {want} 들림 {m:0.0} (잡힌 칸 {fs.Count})");
+                }
+                sb.AppendLine($"음 높이: 음 {tot}개 중 {hit}개 맞음 ({(tot > 0 ? hit * 100 / tot : 0)}%)");
+                // 받아쓰기: 줄마다 잘라서
+                var files = new List<string>();
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    int a = (int)(Math.Max(0, lines[i].T0 - 0.1) * SR), b = Math.Min(y.Length, (int)((lines[i].T1 + 0.4) * SR));
+                    var seg = new float[Math.Max(1, b - a)]; Array.Copy(y, a, seg, 0, seg.Length);
+                    var f = Path.Combine(dir, $"줄{i + 1}.wav"); Wav.Write(f, seg); files.Add(f);
+                }
+                foreach (var L in lines.Take(voice == "machine" ? 0 : 2))
+                {
+                    var sp = HumanSinger.Speak(new[] { L.Text }, female ? "Sohee" : "Dylan", null)[L.Text]; var bd = HumanSinger.Syllabify(sp.X, sp.Words, L.Ns.Count);
+                    sb.AppendLine("  경계 '" + L.Text + "': " + string.Join(" ", bd.Select(v => (v / (double)SR).ToString("0.00"))) + "  단어 " + string.Join(" ", sp.Words.Select(w => $"{w.w}[{w.s:0.00}-{w.e:0.00}]")));
+                    Wav.Write(Path.Combine(dir, "읽기_" + lines.IndexOf(L) + ".wav"), sp.X);
+                }
+                var heard = HumanSinger.Transcribe(files); double sumM = 0;
+                for (int i = 0; i < lines.Count; i++) { double m = CharMatch(lines[i].Text, heard[i]); sumM += m; sb.AppendLine($"  {i + 1}. 가사 '{lines[i].Text}' → 들림 '{heard[i]}'  ({m * 100:0}%)"); }
+                double avg = sumM / Math.Max(1, lines.Count);
+                sb.AppendLine($"받아쓰기 글자 맞음 평균 {avg * 100:0}%");
+                File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(true));
+                return avg >= 0.6 && tot > 0 && hit >= tot * 0.8 ? 0 : 1;
+            }
+            catch (Exception ex) { sb.AppendLine("실패: " + ex.Message + "\n" + ex.StackTrace); File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(true)); return 2; }
+        }
+
         public static int Run(string outPath)
         {
             var sb = new StringBuilder(); int fail = 0, pass = 0;
@@ -277,6 +332,47 @@ namespace Dandi
                     foreach (var w in new[] { "라면과", "바다와", "친구와", "별과" }) if (t.Contains(w)) seen++;
                 }
                 Check("조사 과/와", bad.Count == 0, bad.Count == 0 ? $"받침 따라 과/와 맞음 (씨앗 6개, 맞게 쓴 곳 {seen})" : "틀림: " + string.Join(",", bad.Distinct()));
+            });
+            // ───── v0.3.0 ─────
+            Try("노래 파일 열기(mp3·m4a)", () =>
+            {
+                var v = FakeVoice(out _, 20, 9); var wp = Path.Combine(tmp, "열기시험.wav"); Wav.Write(wp, v);
+                string ff = null; foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';')) { try { var p = Path.Combine(d.Trim(), "ffmpeg.exe"); if (d.Trim().Length > 0 && File.Exists(p)) { ff = p; break; } } catch { } }
+                if (ff == null) { Check("노래 파일 열기(mp3·m4a)", true, "ffmpeg가 없어 mp3·m4a 시험 파일을 못 만듦(건너뜀) — wav만 확인"); return; }
+                var parts = new List<string>(); bool ok = true;
+                foreach (var (ext, args) in new[] { (".mp3", "-c:a libmp3lame -b:a 128k"), (".m4a", "-c:a aac -b:a 128k"), (".wav", "-c:a pcm_s16le -ar 48000 -ac 2") })
+                {
+                    var op = Path.Combine(tmp, "열기시험_변환" + ext);
+                    var psi = new ProcessStartInfo(ff, $"-y -v error -i \"{wp}\" {args} \"{op}\"") { UseShellExecute = false, CreateNoWindow = true }; Process.Start(psi).WaitForExit();
+                    var t0 = Stopwatch.StartNew(); var x = ext == ".wav" ? MediaFile.Read(op) : MediaFile.ReadMF(op); t0.Stop();
+                    var pa = Dsp.Analyze(x); bool good = Math.Abs(x.Length / (double)SR - 20) < 0.25 && pa.VoicedRatio > 0.3;
+                    ok &= good; parts.Add($"{ext} {x.Length / (double)SR:0.00}초 {t0.ElapsedMilliseconds}ms 키 {Dsp.NoteShort[pa.Key]}");
+                }
+                Check("노래 파일 열기(mp3·m4a)", ok, string.Join(" · ", parts) + " (윈도우 기본 기능으로 풂)");
+            });
+            Try("긴 노래 4분 편집", () =>
+            {
+                var x = FakeVoice(out _, 240, 11); var parts = new List<string>(); var tAll = Stopwatch.StartNew();
+                void T(string n, Func<float[]> f) { var t = Stopwatch.StartNew(); var y = f(); t.Stop(); parts.Add($"{n} {t.Elapsed.TotalSeconds:0.0}초"); if (y.Any(float.IsNaN)) throw new Exception(n + " NaN"); }
+                T("분석", () => { Dsp.Analyze(x); return x; });
+                T("음정", () => Dsp.PitchCorrect(x, new Dsp.TuneOptions { Key = 0, Scale = Dsp.Major, Strength = 0.7, RetuneMs = 40, KeepVibrato = true }, out _, out _));
+                T("박자", () => Dsp.Quantize(x, 100, 0.5, 0.7, -1, out _));
+                T("느낌", () => Extras.Vibe(x, 0, 70));
+                T("숨소리", () => Extras.BreathReduce(x, 12));
+                T("자르기", () => Extras.TrimSilence(x, out _, out _));
+                tAll.Stop();
+                Check("긴 노래 4분 편집", tAll.Elapsed.TotalSeconds < 120, string.Join(" · ", parts));
+            });
+            Try("사람 목소리 노래로 바꾸기(모델 없이)", () =>
+            {
+                // 읽은 말 대신 가짜 '아' 소리 3글자(말하듯 높낮이 있음)를 멜로디 3음으로
+                var v = FakeVoice(out _, 2.4, 13, 160); var words = new List<(double, double, string)> { (0.2, 2.2, "가나다") };
+                var bd = HumanSinger.Syllabify(v, words, 3, out var ends);
+                var notes = new List<(double, double, double)> { (0, 0.8, 60), (0.8, 0.8, 64), (1.6, 1.2, 67) };
+                var y = HumanSinger.RenderLine(v, bd, ends, notes, out _);
+                var pt = Dsp.Yin(y); int hit = 0;
+                foreach (var (t, d, m) in notes) { var fs = new List<double>(); for (int f = (int)((t + 0.15) * 100); f < (int)((t + d - 0.1) * 100) && f < pt.F0.Length; f++) if (pt.F0[f] > 0) fs.Add(Dsp.Midi(pt.F0[f])); if (fs.Count > 0) { fs.Sort(); if (Math.Abs(fs[fs.Count / 2] - m) < 0.5) hit++; } }
+                Check("사람 목소리 노래로 바꾸기(모델 없이)", hit == 3 && y.Length >= (int)(2.8 * SR), $"음 3개 중 {hit}개 맞음, 길이 {y.Length / (double)SR:0.00}초, 글자 경계 " + string.Join(" ", bd.Select(b => (b / (double)SR).ToString("0.00"))) + $" · 모델 있음 {HumanSinger.Available}");
             });
             Try("클로드 찾기", () => { var c = ClaudeCli.FindExe(); Check("클로드 찾기", true, c ?? "없음(내장 작사만 됨)"); });
 

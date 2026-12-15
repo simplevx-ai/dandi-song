@@ -55,6 +55,15 @@ namespace Dandi
             tick = new Timer { Interval = 40 }; tick.Tick += (s, e) => OnTick(); tick.Start();
             InitDevices();
             FormClosing += (s, e) => { try { rec?.Stop(); player.Stop(); devWatch?.Dispose(); if (ShowInTaskbar) SaveSettings(); } catch { } };
+            void Drop(Control c)
+            {
+                if (c is TextBox) return; // 글 칸은 글 끌어놓기 그대로
+                c.AllowDrop = true;
+                c.DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+                c.DragDrop += async (s, e) => { var f = e.Data.GetData(DataFormats.FileDrop) as string[]; if (f != null && f.Length > 0) { tabs.SelectedIndex = 0; await OpenSong(f[0]); } };
+                foreach (Control k in c.Controls) Drop(k);
+            }
+            Drop(this);
             KeyDown += (s, e) =>
             {
                 if (e.Control && e.KeyCode == Keys.Z) { Undo(); e.Handled = true; }
@@ -132,7 +141,7 @@ namespace Dandi
             btnStopRec = Btn("■ 녹음 멈춤", (s, e) => StopRec(), null, 110); btnStopRec.Enabled = false; Tip(btnStopRec, "노래를 다 불렀으면 누르세요. 녹음은 '제작물\\노래' 폴더에도 자동으로 저장됩니다.");
             btnPlay = Btn("▶ 듣기", (s, e) => Play(), Blue, 90); Tip(btnPlay, "녹음을 들어 봅니다. 구간을 골랐으면 그 구간만, 아니면 표시한 자리부터 들려줘요. (스페이스바도 됨)");
             btnStop = Btn("⏸ 정지", (s, e) => StopPlay()); Tip(btnStop, "듣기를 멈춥니다.");
-            var bOpen = Btn("열기", (s, e) => OpenWav()); Tip(bOpen, "컴퓨터에 있는 WAV 노래 파일을 불러옵니다.");
+            var bOpen = Btn("📂 노래 파일 올리기", async (s, e) => await OpenSong(), Color.FromArgb(0x0E, 0x8A, 0x74), 170); Tip(bOpen, "폰이나 PC에 저장해 둔 내 노래(mp3·m4a·wav 등)를 불러와 음정·박자·음색·한 번 누르기·느낌별 음색으로 다듬어요. 파일을 이 창에 끌어다 놓아도 돼요.");
             var bSave = Btn("저장", (s, e) => SaveVocal(false)); Tip(bSave, "다듬은 목소리만 WAV 파일로 저장합니다.");
             var bSaveMix = Btn("반주랑 합쳐 저장", (s, e) => SaveVocal(true), Navy); Tip(bSaveMix, "목소리와 반주를 합쳐 완성곡 WAV로 저장합니다.");
             var bUndo = Btn("↶ 되돌리기", (s, e) => Undo()); Tip(bUndo, "방금 한 편집을 취소합니다 (Ctrl+Z). 20번까지 됩니다.");
@@ -409,6 +418,8 @@ namespace Dandi
 "  · MIDI: 악보 같은 파일. 다른 음악 프로그램에서 열어 악기를 바꿀 수 있어요.\n\n" +
 "■ 단축키\n  · 스페이스바: 듣기/정지    · Ctrl+Z: 되돌리기    · Ctrl+Y: 다시    · 마우스 휠: 파형 확대·축소\n\n" +
 "■ 저장 위치\n  " + outDir + "\n\n" +
+"■ v0.3.0 새 기능\n  · 📂 노래 파일 올리기: 폰·PC에 저장한 내 노래(mp3·m4a·wav·aac·wma·flac)를 불러와 모든 편집 기능을 씁니다. 창에 끌어다 놓아도 돼요. 3~5분 긴 노래도 됩니다.\n" +
+"  · AI 목소리 '사람 목소리(여자·남자)': 이 PC 그래픽카드로 Qwen 목소리가 가사를 읽고, 멜로디 음 높이·길이에 맞춰 노래로 바꿔요. 처음엔 1~2분, 같은 가사는 다음부터 바로. 모델이 없는 PC는 기계 목소리로 불러요.\n\n" +
 "■ v0.2.0 새 기능\n  · 녹음 화면 위 가사 칸: 작사한 가사가 크게 보이고, 작곡한 반주로 부르면 노래방처럼 지금 줄·글자가 밝아져요.\n" +
 "  · 🤖 AI가 먼저 불러 주기: 가사를 멜로디대로 AI가 먼저 불러 줘요. PC 안에서 만드는 '흥얼거리는 기계 목소리'라 음 높이·박자는 정확하지만 발음은 또렷하지 않아요.\n" +
 "  · 같이 틀 소리: 반주·AI 가이드·멜로디·박자 소리를 녹음 중에도 켜고 끌 수 있어요('녹음 때 반주'를 '작곡 반주 + AI 가이드'로).\n" +
@@ -417,7 +428,7 @@ namespace Dandi
 "  · ⚠ 이미 녹음된 노래 파일을 열어 바꿀 수 있어요. 남이 부른 곡이라면 개인 연습용으로만 쓰고 바꾼 결과는 공개하지 마세요.\n\n" +
 "■ 알아 두기\n  · 이 프로그램은 PC 안에서만 소리를 처리합니다. 녹음이 인터넷으로 나가지 않아요.\n" +
 "  · 클로드 버튼은 이 PC에 로그인된 Claude Code를 씁니다(사장님 구독, 따로 돈·키 없음). 가사·아이디어 글만 보냅니다.\n" +
-"  · 지금은 WAV 파일만 열 수 있어요(MP3는 다음 버전).";
+"  · mp3·m4a·wav·aac·wma·flac을 열 수 있어요(윈도우 기본 기능). ogg·opus는 ffmpeg가 깔린 PC에서만.";
             pg.Controls.Add(rt); return pg;
         }
 
@@ -497,7 +508,12 @@ namespace Dandi
         }
 
         // ───────────────────────── 편집 공통 ─────────────────────────
-        void PushUndo() { if (vocal.Length == 0) return; undo.Add(vocal); if (undo.Count > 20) undo.RemoveAt(0); redo.Clear(); }
+        void PushUndo()
+        {
+            if (vocal.Length == 0) return; undo.Add(vocal); redo.Clear();
+            // 긴 노래(3~5분)는 되돌리기를 메모리 약 600MB 안에서만 남김
+            while (undo.Count > 20 || (undo.Count > 3 && undo.Sum(u => (long)u.Length) > 150_000_000L)) undo.RemoveAt(0);
+        }
         void Undo() { if (busy || undo.Count == 0) return; redo.Add(vocal); vocal = undo[undo.Count - 1]; undo.RemoveAt(undo.Count - 1); RefreshWave(false); SetStatus("되돌렸습니다. (남은 되돌리기 " + undo.Count + "번)"); }
         void Redo() { if (busy || redo.Count == 0) return; undo.Add(vocal); vocal = redo[redo.Count - 1]; redo.RemoveAt(redo.Count - 1); RefreshWave(false); SetStatus("다시 했습니다."); }
 
@@ -783,14 +799,21 @@ namespace Dandi
         }
 
         // ───────────────────────── 파일 ─────────────────────────
-        void OpenWav()
+        async Task OpenSong(string path = null)
         {
-            using (var d = new OpenFileDialog { Filter = "WAV 소리 파일|*.wav", Title = "노래 WAV 파일 열기" })
+            if (busy || rec != null) return;
+            if (path == null)
+                using (var d = new OpenFileDialog { Filter = MediaFile.Filter, Title = "내 노래 파일 올리기 (mp3·m4a·wav 등)" })
+                { if (d.ShowDialog(this) != DialogResult.OK) return; path = d.FileName; }
+            StopPlay(); Busy(true, "⏳ 노래 파일 여는 중… " + Path.GetFileName(path));
+            try
             {
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                try { var x = Wav.Read(d.FileName); PushUndo(); vocal = x; wave.ClearSel(); wave.ZoomAll(); RefreshWave(true); SetStatus("열었습니다: " + Path.GetFileName(d.FileName) + $" ({x.Length / (double)SR:0.0}초)"); }
-                catch (Exception ex) { Msg(ex.Message); }
+                var x = await Task.Run(() => MediaFile.Read(path));
+                if (x.Length < SR / 4) throw new Exception("소리가 너무 짧거나 비어 있어요.");
+                PushUndo(); vocal = x; wave.ClearSel(); wave.ZoomAll(); wave.Cursor0 = 0; RefreshWave(true);
+                Busy(false, $"✔ 올렸어요: {Path.GetFileName(path)} ({WaveView.FormatTime(x.Length / (double)SR)})  → 한 번 누르기·느낌별 음색·①~⑤로 다듬고 [저장]. 반주 없이 목소리만 녹음된 파일이 가장 잘 돼요. (남의 곡이면 개인 연습용으로만)");
             }
+            catch (Exception ex) { Busy(false, "⚠ 열기 실패"); Msg(ex.Message); }
         }
 
         void PickBackingFile()
@@ -908,6 +931,7 @@ namespace Dandi
             {
                 var r = await Task.Run(() => { var s = Composer.Compose(idea); return (s, Composer.Render(s, true, true), Composer.Render(s, true, false)); });
                 song = r.s; songFull = r.Item2; songBack = r.Item3; songSing = null; KaraokeRefresh();
+                if (HumanSinger.Available && cboGuideVoice.SelectedIndex < 2) cboGuideVoice.SelectedIndex = song.Idea?.Voice == "여자" ? 0 : 1;
                 numBpm.Value = song.Bpm;
                 txtChart.Text = (song.Summary + "\r\n\r\n" + "멜로디 음역: " + (song.Melody.Count > 0 ? Dsp.NoteName(song.Melody.Min(n => n.Midi)) + " ~ " + Dsp.NoteName(song.Melody.Max(n => n.Midi)) : "-") + "\r\n\r\n" + song.Chart).Replace("\r\n", "\n").Replace("\n", "\r\n");
                 Busy(false, "✔ 작곡 끝: " + song.Summary + "  → [▶ 반주+멜로디]로 들어 보세요.");

@@ -204,7 +204,7 @@ namespace Dandi
             return Dsp.Normalize(Dsp.Reverb(y, 0.35, 0.5, 0.1), -3);
         }
 
-        public class Line { public string Text, Sec; public double T0, T1, T2; public List<double> Notes = new List<double>(); }
+        public class Line { public string Text, Sec; public double T0, T1, T2; public List<double> Notes = new List<double>(); public List<Note> Ns = new List<Note>(); }
         /// <summary>노래방 가사 줄(초) — 멜로디에 실린 글자 순서대로 줄을 나눔</summary>
         public static List<Line> LyricLines(Song s)
         {
@@ -218,7 +218,7 @@ namespace Dandi
                     int c = Composer.Syllables(line).Count; if (c == 0) continue;
                     var ns = mel.Skip(k).Take(c).ToList(); k += c; if (ns.Count == 0) continue;
                     var L = new Line { Text = line.Trim(), Sec = sec.Name, T0 = ns[0].Beat * spb, T1 = (ns[ns.Count - 1].Beat + ns[ns.Count - 1].Len) * spb };
-                    L.Notes.AddRange(ns.Select(m => m.Beat * spb)); res.Add(L);
+                    L.Notes.AddRange(ns.Select(m => m.Beat * spb)); L.Ns.AddRange(ns); res.Add(L);
                 }
             }
             for (int i = 0; i < res.Count; i++) res[i].T2 = i + 1 < res.Count ? res[i + 1].T0 : res[i].T1 + 2;

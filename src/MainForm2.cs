@@ -13,6 +13,7 @@ namespace Dandi
         float[] songSing;                 // AI 가이드 목소리(작곡마다 새로)
         KaraokeView kv;
         CheckBox chkPBack, chkPGuide, chkPMel, chkPClick, chkAutoPlay;
+        ComboBox cboGuideVoice; bool singing; string singKind;
         NumericUpDown numGuideVol;
         int kBase = -1;                   // 노래방 시계: 재생 위치 + kBase = 노래 안 시각(샘플). -1 = 꺼짐
         bool aiPlaying; int lastVibe = -1; bool lastWasVibe; TrackBar tbVibe; Label lblVibe;
@@ -28,9 +29,18 @@ namespace Dandi
             chkPMel = C("🎵 멜로디(악기)", false, "따라 부를 음을 악기 소리로 알려 줍니다.");
             chkPClick = C("🥁 박자 소리", false, "박자마다 '똑' 소리를 냅니다.");
             numGuideVol = Num(0, 100, 70, 0, 10, 60); numGuideVol.ValueChanged += (s, e) => LiveRemix(); Tip(numGuideVol, "AI 가이드 목소리 크기(%).");
+            bool hum = HumanSinger.Available;
+            cboGuideVoice = Combo(160, "사람 목소리 · 여자", "사람 목소리 · 남자", "기계 목소리 (빠름)"); cboGuideVoice.SelectedIndex = hum ? 0 : 2;
+            cboGuideVoice.SelectedIndexChanged += (s, e) =>
+            {
+                if (!HumanSinger.Available && cboGuideVoice.SelectedIndex < 2) { cboGuideVoice.SelectedIndex = 2; Msg("사람 목소리는 이 PC에 Qwen 목소리 모델(쇼츠메이커\\qwen_env·qwen_models)이 있어야 해요. 지금은 기계 목소리만 됩니다."); return; }
+                songSing = null;
+            };
+            Tip(cboGuideVoice, hum ? "사람 목소리: 이 PC 그래픽카드로 Qwen 목소리가 가사를 읽고, 멜로디 음 높이·길이에 맞춰 노래로 바꿔요. 처음엔 1~2분, 같은 가사는 다음부터 바로. 기계 목소리: 빠르지만 발음이 흐려요."
+                : "이 PC에는 사람 목소리 모델이 없어 기계 목소리만 됩니다.");
             var bAi = Btn("🤖 AI가 먼저 불러 주기", async (s, e) => await PlayAi(), Navy); Tip(bAi, "녹음 전에 AI가 가사를 멜로디대로 먼저 불러 줍니다. 위 가사 칸이 노래방처럼 밝아져요.");
             var bAiStop = Btn("■ 그만", (s, e) => StopPlay());
-            b.Controls.AddRange(new Control[] { L("같이 틀 소리", true, Navy), chkPBack, chkPGuide, chkPMel, chkPClick, L("가이드 크기"), numGuideVol, L("%"), bAi, bAiStop });
+            b.Controls.AddRange(new Control[] { L("같이 틀 소리", true, Navy), chkPBack, chkPGuide, chkPMel, chkPClick, L("크기"), numGuideVol, L("%"), L("AI 목소리"), cboGuideVoice, bAi, bAiStop });
             return b;
         }
 
@@ -60,12 +70,30 @@ namespace Dandi
 
         async Task<bool> EnsureSing()
         {
-            if (song == null) return false; if (songSing != null) return true;
-            var s = song; string voice = s.Idea?.Voice;
-            SetStatus("⏳ AI가 가사를 부르는 중… (처음 한 번만, 몇 초)"); UseWaitCursor = true;
-            try { songSing = await Task.Run(() => Singer.Sing(s, voice)); return true; }
+            if (song == null) return false;
+            int vi = cboGuideVoice.SelectedIndex; string kind = vi == 2 ? "machine" : vi == 0 ? "female" : "male";
+            if (songSing != null && singKind == kind) return true;
+            if (singing) { SetStatus("⏳ AI 목소리를 만드는 중이에요. 조금만 기다려 주세요."); return false; }
+            var s = song; string voice = s.Idea?.Voice; singing = true; UseWaitCursor = true;
+            try
+            {
+                if (kind != "machine")
+                {
+                    SetStatus("⏳ 사람 목소리 AI가 가사를 부르는 중… (처음엔 1~2분, 같은 가사는 다음부터 바로)");
+                    try
+                    {
+                        string sum = null;
+                        var y = await Task.Run(() => HumanSinger.Sing(s, kind == "female", m => BeginInvoke(new Action(() => SetStatus("⏳ " + m))), out sum));
+                        if (song != s) return false;
+                        songSing = y; singKind = kind; SetStatus("✔ AI 가이드 준비: " + sum); return true;
+                    }
+                    catch (Exception ex) { SetStatus("⚠ 사람 목소리 실패 → 기계 목소리로 대신 불러요. (" + ex.Message + ")"); }
+                }
+                SetStatus("⏳ AI가 가사를 부르는 중… (기계 목소리, 몇 초)");
+                songSing = await Task.Run(() => Singer.Sing(s, voice)); singKind = kind; return song == s;
+            }
             catch (Exception ex) { SetStatus("⚠ AI 가이드 실패: " + ex.Message); return false; }
-            finally { UseWaitCursor = false; }
+            finally { singing = false; UseWaitCursor = false; }
         }
 
         async Task PlayAi()
@@ -80,7 +108,7 @@ namespace Dandi
             StopPlay();
             if (!player.Play(MixParts(true), 0, out string err)) { Msg(err); return; }
             aiPlaying = true; kBase = 0; playBase = -1;
-            SetStatus("🤖 AI가 먼저 부르는 중 — 가사를 보며 익힌 뒤 [● 녹음]을 누르세요. (발음은 또렷하지 않은 기계 목소리예요)");
+            SetStatus("🤖 AI가 먼저 부르는 중 — 가사를 보며 익힌 뒤 [● 녹음]을 누르세요." + (singKind == "machine" ? " (기계 목소리라 발음이 흐려요. 'AI 목소리'에서 사람 목소리를 고르면 더 자연스러워요)" : ""));
         }
 
         void KaraokeRefresh()
