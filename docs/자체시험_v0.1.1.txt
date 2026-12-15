@@ -1,6 +1,6 @@
-﻿단디 노래만들기 v0.1.0 자체 시험  2026-12-16 00:55:50
+﻿단디 노래만들기 v0.1.1 자체 시험  2026-12-16 01:02:31
 통과 WAV 저장·읽기 — 길이 529200, 최대 차이 0.00004, 48k→44.1k 길이 486202
-통과 음 높이 찾기(YIN) — 가운데 오차 1.2센트, 놓친 칸 6/1002, 55ms(12초 노래)
+통과 음 높이 찾기(YIN) — 가운데 오차 1.2센트, 놓친 칸 6/1002, 50ms(12초 노래)
 통과 음정 보정(로봇 100%) — 평균 어긋남 32.6 → 3.4센트
 통과 음정 보정 소리 크기 유지 — 0.1초 칸 119개 중 크기가 크게 변한 칸 0개
 통과 음정 보정(자연스럽게) — 평균 어긋남 32.6 → 13.9센트 (떨림은 남김)
@@ -17,7 +17,9 @@
 통과 직접 코드·아이디어 읽기 — 아이디어→ 발라드/잔잔/여자, 코드 Am F C G, 클로드 답 읽기 장르 시티팝,분위기 설렘,빠르기 104,키 D,코드 Dmaj7 Bm7 Em7 A7
 통과 메트로놈 — 4.00초
 통과 마이크 목록 — 1개: 마이크(Realtek High Definition Aud
+통과 마이크·헤드셋 알림 등록 — 윈도우 알림 받기 True, 지금 연결: 🎤 연결된 마이크: 마이크(Realtek High Definition Audio)     🎧 소리 나오는 곳: LG ULTRAGEAR(2- NVIDIA High Definition Audio), HDMI(2- NVIDIA High Definition Audio), 스피커(Realtek High Definition Audio), Realtek Digital Output(Realtek High Definition Audio), 마이크 이름 맞춤 1/1
+통과 연결·빠짐 알림 글 — 꽂을 때: 🎤 마이크 연결됨: 헤드셋 마이크(USB Audio) / 🎧 스피커·이어폰 연결됨: 헤드셋(USB Audio) / 🔌 스피커·이어폰 빠짐: 스피커(Realtek)  | 뺄 때: 🎧 스피커·이어폰 연결됨: 스피커(Realtek) / 🔌 마이크 빠짐: 헤드셋 마이크(USB Audio) / 🔌 스피커·이어폰 빠짐: 헤드셋(USB Audio)  | 새 마이크 고르기 1, 잘린 이름 맞춤 0
 통과 클로드 찾기 — %USERPROFILE%\.local\bin\claude.exe
 
-결과: 통과 19 · 실패 0 · 24.9초
-시험 소리 파일: %USERPROFILE%\AppData\Local\Temp\DandiSong_test
+결과: 통과 21 · 실패 0 · 24.9초
+시험 소리 파일: %TEMP%\DandiSong_test

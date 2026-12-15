@@ -24,6 +24,8 @@ namespace Dandi
         Recorder rec; readonly Player player = new Player(); int playBase = -1, playEnd = -1;
         bool busy; int analyzeVer;
         readonly string outDir, settingsFile;
+        DeviceWatcher devWatch; List<DeviceWatcher.Dev> devs = new List<DeviceWatcher.Dev>();
+        Timer devTimer, bannerTimer; Label banner;
         readonly ToolTip tips = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300, ReshowDelay = 100 };
 
         // 화면
@@ -51,7 +53,8 @@ namespace Dandi
             Build();
             LoadSettings();
             tick = new Timer { Interval = 40 }; tick.Tick += (s, e) => OnTick(); tick.Start();
-            FormClosing += (s, e) => { try { rec?.Stop(); player.Stop(); if (ShowInTaskbar) SaveSettings(); } catch { } };
+            InitDevices();
+            FormClosing += (s, e) => { try { rec?.Stop(); player.Stop(); devWatch?.Dispose(); if (ShowInTaskbar) SaveSettings(); } catch { } };
             KeyDown += (s, e) =>
             {
                 if (e.Control && e.KeyCode == Keys.Z) { Undo(); e.Handled = true; }
@@ -77,7 +80,10 @@ namespace Dandi
 
             tabs = new TabControl { Dock = DockStyle.Fill, Font = new Font("Malgun Gothic", 11f, FontStyle.Bold), Padding = new Point(18, 6) };
             tabs.TabPages.Add(EditTab()); tabs.TabPages.Add(LyricTab()); tabs.TabPages.Add(ComposeTab()); tabs.TabPages.Add(GuideTab());
-            Controls.Add(tabs); Controls.Add(foot); Controls.Add(head);
+            banner = new Label { Dock = DockStyle.Top, Height = 34, Font = new Font("Malgun Gothic", 10.5f, FontStyle.Bold), ForeColor = Navy, BackColor = Color.FromArgb(0xD8, 0xF7, 0xF0), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(14, 0, 0, 0), Visible = false, Cursor = Cursors.Hand };
+            banner.Click += (s, e) => banner.Visible = false;
+            Tip(banner, "마이크·헤드셋을 꽂거나 빼면 여기에 알려 줍니다. 누르면 닫혀요.");
+            Controls.Add(tabs); Controls.Add(banner); Controls.Add(foot); Controls.Add(head);
         }
 
         Button Btn(string t, EventHandler h, Color? bg = null, int w = 0)
@@ -914,6 +920,67 @@ namespace Dandi
             Composer.SaveMidi(song, p); SetStatus("✔ MIDI 저장: " + p);
         }
 
+        // ───────────────────────── 마이크·헤드셋 연결 알림 ─────────────────────────
+        void InitDevices()
+        {
+            devTimer = new Timer { Interval = 700 }; devTimer.Tick += (s, e) => { devTimer.Stop(); OnDevicesChanged(); };
+            bannerTimer = new Timer { Interval = 12000 }; bannerTimer.Tick += (s, e) => { bannerTimer.Stop(); banner.Visible = false; };
+            try
+            {
+                devWatch = new DeviceWatcher();
+                devWatch.Changed += () => { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(KickDevices)); } catch { } };
+                devs = devWatch.Active();
+            }
+            catch { }
+            string extra = devWatch != null && devWatch.Listening ? "" : "   (자동 알림을 못 켰어요: 꽂은 뒤 창을 한 번 눌러 주세요)";
+            ShowBanner(DeviceWatcher.Summary(devs) + extra, false);
+        }
+
+        void KickDevices() { devTimer.Stop(); devTimer.Start(); } // 꽂을 때 알림이 여러 번 와서 0.7초 모아서 한 번만
+
+        const int WM_DEVICECHANGE = 0x0219;
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == WM_DEVICECHANGE && devTimer != null) KickDevices();
+        }
+
+        void OnDevicesChanged()
+        {
+            if (devWatch == null) { RefreshMicList(null, out _); return; }
+            var now = devWatch.Active();
+            var msgs = DeviceWatcher.Describe(devs, now);
+            var addedMic = now.FirstOrDefault(d => d.Capture && !devs.Any(o => o.Id == d.Id));
+            bool lostMic = devs.Any(d => d.Capture && !now.Any(n => n.Id == d.Id));
+            devs = now;
+            RefreshMicList(addedMic?.Name, out string picked);
+            if (picked != null) msgs.Add("→ 녹음 마이크를 '" + picked + "'(으)로 바꿨어요");
+            if (lostMic && rec != null) msgs.Add("⚠ 녹음 중에 마이크가 빠졌어요. [■ 녹음 멈춤]을 누르고 다시 꽂아 주세요");
+            if (msgs.Count > 0) ShowBanner(string.Join("    ", msgs), msgs.Any(x => x.Contains("빠짐")) && addedMic == null);
+        }
+
+        /// <summary>마이크 목록 다시 읽기. 새로 꽂은 마이크가 있으면(녹음 중 아닐 때) 그걸 고름</summary>
+        void RefreshMicList(string newMic, out string picked)
+        {
+            picked = null;
+            List<string> names; try { names = WinMM.InputDevices(); } catch { names = new List<string>(); }
+            string cur = cboMic.SelectedItem as string;
+            cboMic.BeginUpdate(); cboMic.Items.Clear();
+            foreach (var n in names) cboMic.Items.Add(n);
+            if (names.Count == 0) cboMic.Items.Add("(마이크 없음)");
+            int idx = names.IndexOf(cur);
+            if (rec == null && newMic != null) { int m = DeviceWatcher.MatchIndex(names, newMic); if (m >= 0 && m != idx) { idx = m; picked = names[m]; } }
+            cboMic.SelectedIndex = Math.Max(0, Math.Min(cboMic.Items.Count - 1, idx));
+            cboMic.EndUpdate();
+        }
+
+        void ShowBanner(string text, bool warn)
+        {
+            banner.Text = text; banner.BackColor = warn ? Color.FromArgb(0xFF, 0xEC, 0xC7) : Color.FromArgb(0xD8, 0xF7, 0xF0);
+            banner.Visible = true; bannerTimer.Stop(); bannerTimer.Start();
+            SetStatus(text);
+        }
+
         // ───────────────────────── 기타 ─────────────────────────
         void SetStatus(string s) { status.Text = s; }
         void Msg(string s) { if (!ShowInTaskbar) { SetStatus(s); return; } MessageBox.Show(this, s, "단디 노래만들기", MessageBoxButtons.OK, MessageBoxIcon.Information); }
@@ -951,6 +1018,8 @@ namespace Dandi
                 case "lyrics": tabs.SelectedIndex = 1; MakeLyrics(false); break;
                 case "compose": tabs.SelectedIndex = 1; MakeLyrics(false); tabs.SelectedIndex = 2; await DoCompose(false); break;
                 case "guide": tabs.SelectedIndex = 3; break;
+                case "devsim": // 마이크를 방금 꽂은 것처럼: 기억해 둔 목록에서 마이크를 빼고 다시 비교
+                    devs = devs.Where(d => !d.Capture).ToList(); OnDevicesChanged(); break;
             }
             wave.Invalidate();
         }

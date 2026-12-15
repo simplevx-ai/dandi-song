@@ -197,6 +197,27 @@ namespace Dandi
             });
             Try("메트로놈", () => { var m = Composer.Metronome(120, 2); Check("메트로놈", Math.Abs(m.Length - 4 * SR) < 5 && Dsp.Peak(m) > 0.3, $"{m.Length / (double)SR:0.00}초"); });
             Try("마이크 목록", () => { var d = WinMM.InputDevices(); Check("마이크 목록", true, d.Count + "개: " + string.Join(", ", d)); });
+            Try("마이크·헤드셋 알림 등록", () =>
+            {
+                using (var w = new DeviceWatcher())
+                {
+                    var l = w.Active(); var wave = WinMM.InputDevices();
+                    int matched = wave.Count(n => l.Any(d => d.Capture && DeviceWatcher.MatchIndex(new[] { n }, d.Name) == 0));
+                    Check("마이크·헤드셋 알림 등록", w.Listening && l.Count > 0 && l.All(d => !string.IsNullOrEmpty(d.Name)) && matched == wave.Count,
+                        $"윈도우 알림 받기 {w.Listening}, 지금 연결: {DeviceWatcher.Summary(l)}, 마이크 이름 맞춤 {matched}/{wave.Count}");
+                }
+            });
+            Try("연결·빠짐 알림 글", () =>
+            {
+                var before = new List<DeviceWatcher.Dev> { new DeviceWatcher.Dev { Id = "a", Name = "마이크(Realtek)", Capture = true }, new DeviceWatcher.Dev { Id = "s", Name = "스피커(Realtek)" } };
+                var after = new List<DeviceWatcher.Dev> { before[0], new DeviceWatcher.Dev { Id = "h", Name = "헤드셋 마이크(USB Audio)", Capture = true }, new DeviceWatcher.Dev { Id = "hp", Name = "헤드셋(USB Audio)" } };
+                var m1 = DeviceWatcher.Describe(before, after); var m2 = DeviceWatcher.Describe(after, before);
+                int pick = DeviceWatcher.MatchIndex(new[] { "마이크(Realtek High Definition Aud", "헤드셋 마이크(USB Audio)" }, "헤드셋 마이크(USB Audio)");
+                int pickLong = DeviceWatcher.MatchIndex(new[] { "마이크(Realtek High Definition Aud" }, "마이크(Realtek High Definition Audio)");
+                bool ok = m1.Contains("🎤 마이크 연결됨: 헤드셋 마이크(USB Audio)") && m1.Contains("🎧 스피커·이어폰 연결됨: 헤드셋(USB Audio)") && m1.Contains("🔌 스피커·이어폰 빠짐: 스피커(Realtek)")
+                    && m2.Contains("🔌 마이크 빠짐: 헤드셋 마이크(USB Audio)") && pick == 1 && pickLong == 0;
+                Check("연결·빠짐 알림 글", ok, "꽂을 때: " + string.Join(" / ", m1) + "  | 뺄 때: " + string.Join(" / ", m2) + $"  | 새 마이크 고르기 {pick}, 잘린 이름 맞춤 {pickLong}");
+            });
             Try("클로드 찾기", () => { var c = ClaudeCli.FindExe(); Check("클로드 찾기", true, c ?? "없음(내장 작사만 됨)"); });
 
             sw.Stop();
