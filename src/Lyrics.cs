@@ -182,7 +182,7 @@ namespace Dandi
             return cands.FirstOrDefault(File.Exists);
         }
 
-        public static Task<string> Ask(string prompt, string system, int timeoutSec = 240)
+        public static Task<string> Ask(string prompt, string system, int timeoutSec = 240, string tools = "")
         {
             return Task.Run(() =>
             {
@@ -191,7 +191,7 @@ namespace Dandi
                 var work = Path.Combine(Path.GetTempPath(), "DandiSong_claude"); Directory.CreateDirectory(work);
                 var psi = new ProcessStartInfo(exe)
                 {
-                    Arguments = "-p --output-format text --setting-sources project --tools \"\" --append-system-prompt \"" + system.Replace("\"", "'") + "\"",
+                    Arguments = "-p --output-format text --setting-sources project --tools \"" + tools + "\"" + (tools.Length > 0 ? " --allowedTools \"" + tools + "\"" : "") + " --append-system-prompt \"" + system.Replace("\"", "'") + "\"",
                     UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                     StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, CreateNoWindow = true, WorkingDirectory = work,
                 };

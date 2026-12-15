@@ -54,6 +54,32 @@ namespace Dandi
         }
 
         /// <summary>사람 목소리 가이드: 실제로 Qwen으로 만들고, 음 높이와 받아쓰기(faster-whisper)로 가사가 맞게 들리는지 확인</summary>
+        /// <summary>화면 점검·자체 시험용 가짜 클로드 답(양식 확인)</summary>
+        public const string SampleReview = "[점수]\n요즘흐름=6\n가사=7\n작곡편곡=6\n녹음믹스=5\n완성도=6\n[먼저 고칠 3가지]\n- 첫 후렴이 늦어요. 1절을 4마디 줄여 30초 안에 후렴이 나오게 {작곡}\n- 후렴 첫 줄을 더 짧고 귀에 남게 {작사:5}\n- 음정이 평균 28센트 어긋나요. 음정 살짝 맞추기 {편집:음정}\n[① 요즘 흐름과 맞나]\n- 곡 길이 2분 40초는 요즘 흐름에 맞아요\n[② 작사가 눈으로 고칠 곳]\n- '별을 세어 보네'는 뻔해요. 예: '창문에 네 이름을 그려' {작사:2}\n[③ 작곡가·편곡가 눈으로 고칠 곳]\n- 후렴 멜로디가 1절보다 높지 않아요 {작곡}\n[④ 음원으로 낸다면 녹음·믹스]\n- 크기가 -20 LUFS로 작아요. 소리 크기 맞추기 {편집:크기}\n- 쉬는 곳 잡음이 커요 {편집:잡음}\n[⑤ 넣으면 좋은 것]\n- 후렴 뒤에 짧은 '우-' 코러스\n[한 줄 총평]\n- 따뜻한 첫 곡, 후렴만 당기면 좋아요";
+
+        /// <summary>클로드 점검 실제 시험: 가짜 가사·작곡·녹음으로 클로드를 불러 결과와 시간을 기록</summary>
+        public static int ReviewTest(string outPath, bool web)
+        {
+            var sb = new StringBuilder();
+            try
+            {
+                string lyr = "[1절]\n조용한 밤 작은 골목에 서서\n너를 기다려 별을 세어 보네\n바람이 불어 네 이름 부르면\n가로등 아래 그림자 하나\n[후렴]\n사랑해 오늘도 내일도\n우리 함께 걸어가요\n사랑해 오늘도 내일도\n우리 함께 걸어가요";
+                var s = Composer.Compose(new SongIdea { Genre = "발라드", Mood = "설렘", Lyrics = lyr, Seed = 1, Voice = "여자", Length = "짧게(약 1분)" });
+                var v = FakeVoice(out _, 30, 5, s.Bpm); var pt = Dsp.Yin(v); var a = Dsp.Analyze(v, pt);
+                var facts = SongReview.Facts(lyr, s, v, a);
+                sb.AppendLine("=== 보낸 숫자 ===").AppendLine(facts).AppendLine();
+                var sw = Stopwatch.StartNew(); var ans = SongReview.Ask(facts, web, "후렴이 약한지").GetAwaiter().GetResult(); sw.Stop();
+                var r = SongReview.Parse(ans);
+                sb.AppendLine($"=== 클로드 답 ({sw.Elapsed.TotalSeconds:0}초, 웹 검색 {(web ? "켬" : "끔")}) ===").AppendLine(ans).AppendLine();
+                sb.AppendLine("=== 읽어 낸 결과 ===").AppendLine(SongReview.Pretty(r));
+                int go = r.Top.Concat(r.Parts.SelectMany(p => p.Items)).Count(i => i.Go != null);
+                bool ok = r.Scores.Count >= 5 && r.Top.Count >= 3 && r.Parts.Count >= 5 && go >= 3;
+                sb.AppendLine().AppendLine($"점수 {r.Scores.Count}개 · 먼저 고칠 것 {r.Top.Count}개 · 칸 {r.Parts.Count}개 · 바로 가기 {go}개 → {(ok ? "통과" : "실패")}");
+                File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(true)); return ok ? 0 : 1;
+            }
+            catch (Exception ex) { sb.AppendLine("오류: " + ex); File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(true)); return 2; }
+        }
+
         public static int HumanTest(string outPath, string voice)
         {
             var sb = new StringBuilder(); var dir = Path.GetDirectoryName(Path.GetFullPath(outPath)); bool female = voice != "male";
@@ -373,6 +399,19 @@ namespace Dandi
                 var pt = Dsp.Yin(y); int hit = 0;
                 foreach (var (t, d, m) in notes) { var fs = new List<double>(); for (int f = (int)((t + 0.15) * 100); f < (int)((t + d - 0.1) * 100) && f < pt.F0.Length; f++) if (pt.F0[f] > 0) fs.Add(Dsp.Midi(pt.F0[f])); if (fs.Count > 0) { fs.Sort(); if (Math.Abs(fs[fs.Count / 2] - m) < 0.5) hit++; } }
                 Check("사람 목소리 노래로 바꾸기(모델 없이)", hit == 3 && y.Length >= (int)(2.8 * SR), $"음 3개 중 {hit}개 맞음, 길이 {y.Length / (double)SR:0.00}초, 글자 경계 " + string.Join(" ", bd.Select(b => (b / (double)SR).ToString("0.00"))) + $" · 모델 있음 {HumanSinger.Available}");
+            });
+            Try("클로드 점검 준비(숫자·양식)", () =>
+            {
+                var sine = new float[SR * 4]; for (int i = 0; i < sine.Length; i++) sine[i] = (float)(0.5 * Math.Sin(2 * Math.PI * 997 * i / SR));
+                double lu = SongReview.Lufs(sine);
+                string lyr = "[1절]\n조용한 밤 작은 골목에 서서\n너를 기다려 별을 세어 보네\n[후렴]\n사랑해 오늘도 내일도\n사랑해 오늘도 내일도";
+                var s = Composer.Compose(new SongIdea { Genre = "발라드", Mood = "설렘", Lyrics = lyr, Seed = 1, Length = "짧게(약 1분)" });
+                var v = FakeVoice(out _, 10, 4); var a = Dsp.Analyze(v);
+                var f = SongReview.Facts(lyr, s, v, a);
+                var r = SongReview.Parse(SampleReview);
+                bool ok = Math.Abs(lu - (-9.03)) < 0.3 && f.Contains("4: 사랑해 오늘도 내일도") && f.Contains("첫 후렴 시작") && f.Contains("LUFS") && f.Contains("'사랑해 오늘도 내일도' 2번")
+                          && r.Scores.Count == 5 && r.Top.Count == 3 && r.Parts.Count == 5 && r.Top[1].Go == "작사:5" && r.OneLine.Length > 0 && SongReview.Prompt(f, true, "", true).Contains("따라 하라거나");
+                Check("클로드 점검 준비(숫자·양식)", ok, $"사인파 크기 {lu:0.00} LUFS(기준 -9.03) · 숫자 {f.Split('\n').Length}줄 · 답 읽기 점수 {r.Scores.Count}·먼저 {r.Top.Count}·칸 {r.Parts.Count}");
             });
             Try("클로드 찾기", () => { var c = ClaudeCli.FindExe(); Check("클로드 찾기", true, c ?? "없음(내장 작사만 됨)"); });
 

@@ -13,6 +13,7 @@ namespace Dandi
         static int Main(string[] args)
         {
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest.Run(args[1]);
+            if (args.Length >= 2 && args[0] == "--reviewtest") return SelfTest.ReviewTest(args[1], !(args.Length >= 3 && args[2] == "noweb")); // 클로드 점검 실제 시험
             if (args.Length >= 2 && args[0] == "--humantest") return SelfTest.HumanTest(args[1], args.Length >= 3 ? args[2] : "female"); // 사람 목소리 가이드 시험(그래픽카드)
             if (args.Length >= 2 && args[0] == "--claudetest") // 클로드 작사 한 번 시험
             {

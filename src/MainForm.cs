@@ -88,7 +88,7 @@ namespace Dandi
             foot.Controls.Add(status); foot.Controls.Add(hint);
 
             tabs = new TabControl { Dock = DockStyle.Fill, Font = new Font("Malgun Gothic", 11f, FontStyle.Bold), Padding = new Point(18, 6) };
-            tabs.TabPages.Add(EditTab()); tabs.TabPages.Add(LyricTab()); tabs.TabPages.Add(ComposeTab()); tabs.TabPages.Add(GuideTab());
+            tabs.TabPages.Add(EditTab()); tabs.TabPages.Add(LyricTab()); tabs.TabPages.Add(ComposeTab()); tabs.TabPages.Add(ReviewTab()); tabs.TabPages.Add(GuideTab());
             banner = new Label { Dock = DockStyle.Top, Height = 34, Font = new Font("Malgun Gothic", 10.5f, FontStyle.Bold), ForeColor = Navy, BackColor = Color.FromArgb(0xD8, 0xF7, 0xF0), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(14, 0, 0, 0), Visible = false, Cursor = Cursors.Hand };
             banner.Click += (s, e) => banner.Visible = false;
             Tip(banner, "마이크·헤드셋을 꽂거나 빼면 여기에 알려 줍니다. 누르면 닫혀요.");
@@ -397,7 +397,7 @@ namespace Dandi
 "  4) [내 녹음 분석 · 추천] → 오른쪽 설명 읽기 → [추천대로 한 번에 다듬기].\n" +
 "  5) 더 고치고 싶은 곳은 파형에서 마우스로 끌어 고른 뒤 ①~④ 편집. 잘못되면 [↶ 되돌리기].\n" +
 "  6) [반주랑 합쳐 저장] → 완성곡 WAV.\n\n" +
-"■ 녹음 잘하는 법\n" +
+"■ 🔎 클로드 점검 (v0.3.0)\n  · 가사·작곡·녹음을 다 만든 뒤 [🔎 클로드 점검] 탭 → [클로드 점검 시작]. 집 PC 클로드(내 계정)가 현업 작사가·작곡가·믹싱 엔지니어 눈으로 점수·먼저 고칠 3가지·고칠 곳을 알려 줘요(약 1~2분).\n  · 오른쪽 '고칠 곳'을 누르면 그 가사 줄·작곡 탭·편집 칸으로 바로 가요. 클로드가 없는 PC는 [점검 요청 복사] → 클로드 앱에 붙여 넣기.\n\n" + "■ 녹음 잘하는 법\n" +
 "  · 이어폰을 끼세요. 스피커로 반주를 틀면 반주가 마이크에 같이 녹음돼요.\n" +
 "  · 마이크와 입은 주먹 하나~두 개 거리. '입력' 막대가 크게 부를 때 3/4쯤이면 좋아요.\n" +
 "  · 조용한 방에서, 에어컨·선풍기는 잠깐 끄기.\n" +
@@ -1058,7 +1058,14 @@ namespace Dandi
                     break;
                 case "lyrics": tabs.SelectedIndex = 1; MakeLyrics(false); break;
                 case "compose": tabs.SelectedIndex = 1; MakeLyrics(false); tabs.SelectedIndex = 2; await DoCompose(false); break;
-                case "guide": tabs.SelectedIndex = 3; break;
+                case "guide": tabs.SelectedIndex = 4; break;
+                case "review":
+                    tabs.SelectedIndex = 1; MakeLyrics(false); chkUseLyrics.Checked = true; await DoCompose(false); tabs.SelectedIndex = 3;
+                    lastFacts = ReviewFacts(); lastReview = SongReview.Parse(SelfTest.SampleReview);
+                    rtRv.Text = SongReview.Pretty(lastReview) + "\n\n— 클로드에게 보낸 숫자 —\n" + lastFacts; ShowScores(lastReview);
+                    foreach (var it in lastReview.Top) lstRv.Items.Add(new SongReview.Item { Text = "★ " + it.Text, Go = it.Go });
+                    foreach (var p in lastReview.Parts) foreach (var it in p.Items.Where(i => i.Go != null)) lstRv.Items.Add(it);
+                    break;
                 case "devsim": // 마이크를 방금 꽂은 것처럼: 기억해 둔 목록에서 마이크를 빼고 다시 비교
                     devs = devs.Where(d => !d.Capture).ToList(); OnDevicesChanged(); break;
             }
