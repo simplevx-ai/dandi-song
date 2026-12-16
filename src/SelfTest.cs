@@ -80,6 +80,26 @@ namespace Dandi
             catch (Exception ex) { sb.AppendLine("오류: " + ex); File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(true)); return 2; }
         }
 
+        /// <summary>AI 가수(ACE-Step 0.6B) 가이드 실제 시험: 작곡 → AI 가수 노래 → 시간·길이 기록, 소리 파일 저장</summary>
+        public static int AceTest(string outPath, string voice)
+        {
+            var sb = new StringBuilder(); var dir = Path.GetDirectoryName(Path.GetFullPath(outPath)); bool female = voice != "male";
+            try
+            {
+                string lyr = "[1절]\n오늘도 창문 너머로\n햇살이 내게 말을 걸어\n천천히 걸어도 괜찮아\n네 곁에 내가 있을게\n[후렴]\n괜찮아 괜찮아 우리\n조금 늦어도 괜찮아\n손을 잡고 걸어가면\n내일은 더 빛날 거야";
+                var s = Composer.Compose(new SongIdea { Genre = "발라드", Mood = "잔잔", Lyrics = lyr, Seed = 1, Voice = female ? "여자" : "남자", Length = "짧게(약 1분)" });
+                string ly = AceSinger.LyricsText(s, out int lines, out int syl);
+                sb.AppendLine($"작곡: {s.Summary}").AppendLine($"AI 가수에게 준 것: 빠르기 {s.Bpm} · 조 {AceSinger.KeyText(s)} · 길이 {AceSinger.Duration(s, lines, syl)}초 (가사 {lines}줄·{syl}글자)").AppendLine("설명: " + AceSinger.Caption(s, female)).AppendLine(ly).AppendLine();
+                var sw = Stopwatch.StartNew(); var y = AceSinger.Sing(s, female, m => { }, out string sum); sw.Stop();
+                var wp = Path.Combine(dir, "AI가수_" + voice + ".wav"); Wav.Write(wp, y);
+                sb.AppendLine($"{sum} · 앱에서 잰 시간 {sw.Elapsed.TotalSeconds:0}초 · 소리 길이 {y.Length / (double)SR:0.0}초 → {wp}");
+                var sw2 = Stopwatch.StartNew(); AceSinger.Sing(s, female, null, out string sum2); sw2.Stop();
+                sb.AppendLine($"같은 가사 다시: {sum2} · {sw2.Elapsed.TotalSeconds:0.0}초");
+                File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(true)); return y.Length > SR * 10 ? 0 : 1;
+            }
+            catch (Exception ex) { sb.AppendLine("실패: " + ex.Message + "\n" + ex.StackTrace); File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(true)); return 2; }
+        }
+
         public static int HumanTest(string outPath, string voice)
         {
             var sb = new StringBuilder(); var dir = Path.GetDirectoryName(Path.GetFullPath(outPath)); bool female = voice != "male";

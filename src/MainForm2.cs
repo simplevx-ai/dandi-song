@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -30,14 +30,16 @@ namespace Dandi
             chkPClick = C("🥁 박자 소리", false, "박자마다 '똑' 소리를 냅니다.");
             numGuideVol = Num(0, 100, 70, 0, 10, 60); numGuideVol.ValueChanged += (s, e) => LiveRemix(); Tip(numGuideVol, "AI 가이드 목소리 크기(%).");
             bool hum = HumanSinger.Available;
-            cboGuideVoice = Combo(160, "사람 목소리 · 여자", "사람 목소리 · 남자", "기계 목소리 (빠름)"); cboGuideVoice.SelectedIndex = hum ? 0 : 2;
+            cboGuideVoice = Combo(160, "사람 목소리 · 여자", "사람 목소리 · 남자", "기계 목소리 (빠름)", "🎤 AI 가수 · 여자 (진짜 노래)", "🎤 AI 가수 · 남자 (진짜 노래)"); cboGuideVoice.SelectedIndex = hum ? 0 : 2; cboGuideVoice.DropDownWidth = 240; // 칸은 그대로, 펼친 목록만 넓게(줄 바뀜 막기)
             cboGuideVoice.SelectedIndexChanged += (s, e) =>
             {
                 if (!HumanSinger.Available && cboGuideVoice.SelectedIndex < 2) { cboGuideVoice.SelectedIndex = 2; Msg("사람 목소리는 이 PC에 Qwen 목소리 모델(쇼츠메이커\\qwen_env·qwen_models)이 있어야 해요. 지금은 기계 목소리만 됩니다."); return; }
+                if (!AceSinger.Available && cboGuideVoice.SelectedIndex >= 3) { cboGuideVoice.SelectedIndex = HumanSinger.Available ? 0 : 2; Msg("AI 가수는 이 PC에 ACE-Step 모델(클로드\\노래모델\\ACE-Step-1.5)과 그래픽카드가 있어야 해요."); return; }
                 songSing = null;
             };
-            Tip(cboGuideVoice, hum ? "사람 목소리: 이 PC 그래픽카드로 Qwen 목소리가 가사를 읽고, 멜로디 음 높이·길이에 맞춰 노래로 바꿔요. 처음엔 1~2분, 같은 가사는 다음부터 바로. 기계 목소리: 빠르지만 발음이 흐려요."
-                : "이 PC에는 사람 목소리 모델이 없어 기계 목소리만 됩니다.");
+            Tip(cboGuideVoice, (hum ? "사람 목소리: 이 PC 그래픽카드로 Qwen 목소리가 가사를 읽고, 작곡한 멜로디 음 높이·길이에 맞춰 노래로 바꿔요. 처음엔 1~2분, 같은 가사는 다음부터 바로. 기계 목소리: 빠르지만 발음이 흐려요."
+                : "이 PC에는 사람 목소리 모델이 없어 기계 목소리만 됩니다.")
+                + (AceSinger.Available ? "\n🎤 AI 가수: ACE-Step(0.6B)이 가사를 진짜 가수처럼 불러요(1~2분). 빠르기·조·장르는 작곡 탭 그대로지만 멜로디는 AI가 새로 지어요. 같은 가사는 다음부터 바로." : ""));
             var bAi = Btn("🤖 AI가 먼저 불러 주기", async (s, e) => await PlayAi(), Navy); Tip(bAi, "녹음 전에 AI가 가사를 멜로디대로 먼저 불러 줍니다. 위 가사 칸이 노래방처럼 밝아져요.");
             var bAiStop = Btn("■ 그만", (s, e) => StopPlay());
             b.Controls.AddRange(new Control[] { L("같이 틀 소리", true, Navy), chkPBack, chkPGuide, chkPMel, chkPClick, L("크기"), numGuideVol, L("%"), L("AI 목소리"), cboGuideVoice, bAi, bAiStop });
@@ -48,7 +50,7 @@ namespace Dandi
         float[] MixParts(bool forceGuide = false)
         {
             if (song == null) return chkPClick.Checked ? Composer.Metronome((int)numBpm.Value, 200) : null;
-            int n = songBack.Length; var y = new float[n]; bool any = false;
+            int n = Math.Max(songBack.Length, songSing?.Length ?? 0); var y = new float[n]; bool any = false; // AI 가수 노래는 작곡보다 길 수 있음
             void Add(float[] p, double g) { if (p == null || g <= 0) return; any = true; int m = Math.Min(n, p.Length); for (int i = 0; i < m; i++) y[i] += (float)(p[i] * g); }
             if (chkPBack.Checked) Add(songBack, 0.75);
             if (chkPGuide.Checked || forceGuide) Add(songSing, 1.0 * (double)numGuideVol.Value / 70);
@@ -71,13 +73,33 @@ namespace Dandi
         async Task<bool> EnsureSing()
         {
             if (song == null) return false;
-            int vi = cboGuideVoice.SelectedIndex; string kind = vi == 2 ? "machine" : vi == 0 ? "female" : "male";
+            int vi = cboGuideVoice.SelectedIndex; string kind = vi == 2 ? "machine" : vi == 0 ? "female" : vi == 1 ? "male" : vi == 3 ? "ace_female" : "ace_male";
             if (songSing != null && singKind == kind) return true;
             if (singing) { SetStatus("⏳ AI 목소리를 만드는 중이에요. 조금만 기다려 주세요."); return false; }
             var s = song; string voice = s.Idea?.Voice; singing = true; UseWaitCursor = true;
             try
             {
-                if (kind != "machine")
+                if (kind.StartsWith("ace"))
+                {
+                    SetStatus("⏳ AI 가수가 노래를 부르는 중… (1~2분, 같은 가사는 다음부터 바로)");
+                    try
+                    {
+                        string sum = null;
+                        var y = await Task.Run(() => AceSinger.Sing(s, kind == "ace_female", m => BeginInvoke(new Action(() => SetStatus("⏳ " + m))), out sum));
+                        if (song != s) return false;
+                        songSing = y; singKind = kind;
+                        // AI 가수는 멜로디·박자를 새로 지어 불러 작곡 반주·멜로디와 안 맞음 → 끔(다시 켤 수 있음)
+                        chkPBack.Checked = false; chkPMel.Checked = false;
+                        SetStatus("✔ AI 가이드 준비: " + sum + " · 작곡 반주는 꺼 뒀어요(AI 가수는 멜로디를 새로 지어 불러 박자가 안 맞음, 다시 켤 수 있음)"); return true;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (song != s) return false;
+                        kind = HumanSinger.Available ? (kind == "ace_female" ? "female" : "male") : "machine";
+                        SetStatus("⚠ AI 가수 실패 → " + (kind == "machine" ? "기계" : "사람") + " 목소리로 대신 불러요. (" + ex.Message + ")");
+                    }
+                }
+                if (kind == "female" || kind == "male")
                 {
                     SetStatus("⏳ 사람 목소리 AI가 가사를 부르는 중… (처음엔 1~2분, 같은 가사는 다음부터 바로)");
                     try
@@ -107,9 +129,12 @@ namespace Dandi
             if (!await EnsureSing()) return;
             StopPlay();
             if (!player.Play(MixParts(true), 0, out string err)) { Msg(err); return; }
-            aiPlaying = true; kBase = 0; playBase = -1;
-            SetStatus("🤖 AI가 먼저 부르는 중 — 가사를 보며 익힌 뒤 [● 녹음]을 누르세요." + (singKind == "machine" ? " (기계 목소리라 발음이 흐려요. 'AI 목소리'에서 사람 목소리를 고르면 더 자연스러워요)" : ""));
+            aiPlaying = true; kBase = AceGuide ? -1 : 0; playBase = -1; // AI 가수는 박자가 작곡과 달라 노래방 밝히기 끔
+            SetStatus("🤖 AI가 먼저 부르는 중 — 가사를 보며 익힌 뒤 [● 녹음]을 누르세요." + (singKind == "machine" ? " (기계 목소리라 발음이 흐려요. 'AI 목소리'에서 사람 목소리나 AI 가수를 고르면 더 자연스러워요)" : AceGuide ? " (AI 가수는 멜로디를 새로 지어 불러요. 가사 칸은 밝아지지 않아요)" : ""));
         }
+
+        /// <summary>지금 AI 가이드가 AI 가수(ACE-Step) 노래인지 — 박자가 작곡과 달라 노래방 밝히기를 끔</summary>
+        bool AceGuide => songSing != null && singKind != null && singKind.StartsWith("ace");
 
         void KaraokeRefresh()
         {

@@ -13,8 +13,8 @@
     <Product>단디 노래만들기</Product>
     <Company>단디</Company>
     <Copyright>무료 · 만든이 단디</Copyright>
-    <Version>0.3.0</Version>
-    <FileVersion>0.3.0.0</FileVersion>
+    <Version>0.4.0</Version>
+    <FileVersion>0.4.0.0</FileVersion>
     <Deterministic>true</Deterministic>
     <DebugType>none</DebugType>
     <PlatformTarget>AnyCPU</PlatformTarget>
@@ -27,5 +27,6 @@
     <Reference Include="System.Web.Extensions" />
     <EmbeddedResource Include="logo_head.png" LogicalName="logo.png" />
     <EmbeddedResource Include="sing_tts.py" LogicalName="sing_tts.py" />
+    <EmbeddedResource Include="sing_ace.py" LogicalName="sing_ace.py" />
   </ItemGroup>
 </Project>

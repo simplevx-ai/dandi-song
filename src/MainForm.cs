@@ -418,6 +418,7 @@ namespace Dandi
 "  · MIDI: 악보 같은 파일. 다른 음악 프로그램에서 열어 악기를 바꿀 수 있어요.\n\n" +
 "■ 단축키\n  · 스페이스바: 듣기/정지    · Ctrl+Z: 되돌리기    · Ctrl+Y: 다시    · 마우스 휠: 파형 확대·축소\n\n" +
 "■ 저장 위치\n  " + outDir + "\n\n" +
+"■ v0.4.0 새 기능\n  · 🎤 AI 가수: 녹음 탭 'AI 목소리'에서 [AI 가수 · 여자/남자]를 고르고 [🤖 AI가 먼저 불러 주기]. 이 PC 그래픽카드로 ACE-Step(0.6B)이 가사를 진짜 가수처럼 불러요(1~2분, 같은 가사는 다음부터 바로).\n  · 빠르기·조·장르·분위기는 작곡 탭 그대로 쓰고, 노래 길이는 가사 길이에 맞춰 자동으로 늘려요. 멜로디는 AI가 새로 지어 부르니, 작곡한 멜로디를 그대로 익히려면 '사람 목소리'를 고르세요.\n  · AI 가수는 박자가 작곡과 달라 작곡 반주는 자동으로 꺼요(다시 켤 수 있음). 노래방 밝히기도 이때는 쉬어요.\n\n" +
 "■ v0.3.0 새 기능\n  · 📂 노래 파일 올리기: 폰·PC에 저장한 내 노래(mp3·m4a·wav·aac·wma·flac)를 불러와 모든 편집 기능을 씁니다. 창에 끌어다 놓아도 돼요. 3~5분 긴 노래도 됩니다.\n" +
 "  · AI 목소리 '사람 목소리(여자·남자)': 이 PC 그래픽카드로 Qwen 목소리가 가사를 읽고, 멜로디 음 높이·길이에 맞춰 노래로 바꿔요. 처음엔 1~2분, 같은 가사는 다음부터 바로. 모델이 없는 PC는 기계 목소리로 불러요.\n\n" +
 "■ v0.2.0 새 기능\n  · 녹음 화면 위 가사 칸: 작사한 가사가 크게 보이고, 작곡한 반주로 부르면 노래방처럼 지금 줄·글자가 밝아져요.\n" +
@@ -455,7 +456,7 @@ namespace Dandi
             rec = new Recorder();
             if (!rec.Start(cboMic.SelectedIndex, out string err)) { rec = null; Msg(err); return; }
             if (bk != null && !player.Play(bk, 0, out string perr)) SetStatus("반주를 틀 수 없어요: " + perr);
-            playBase = bk != null ? 0 : -1; kBase = bk != null && song != null && cboBacking.SelectedIndex is 1 or 2 ? 0 : -1;
+            playBase = bk != null ? 0 : -1; kBase = bk != null && song != null && (cboBacking.SelectedIndex == 2 || (cboBacking.SelectedIndex == 1 && !(AceGuide && chkPGuide.Checked))) ? 0 : -1;
             btnRec.Enabled = false; btnStopRec.Enabled = true; btnPlay.Enabled = false;
             SetStatus("● 녹음 중… 노래를 부르세요. 다 부르면 [■ 녹음 멈춤]" + (bk != null ? "  (반주 나오는 중 — 이어폰 추천)" : ""));
         }
@@ -484,7 +485,7 @@ namespace Dandi
             float pk = Dsp.Peak(mix); if (pk > 0.99f) mix = Dsp.Normalize(mix, -1);
             var seg = new float[Math.Max(1, e - s)]; Array.Copy(mix, s, seg, 0, Math.Min(seg.Length, mix.Length - s));
             if (!player.Play(seg, 0, out string err)) { Msg(err); return; }
-            playBase = s; playEnd = e; kBase = bk != null && song != null && cboBacking.SelectedIndex is 1 or 2 ? s : -1;
+            playBase = s; playEnd = e; kBase = bk != null && song != null && (cboBacking.SelectedIndex == 2 || (cboBacking.SelectedIndex == 1 && !(AceGuide && chkPGuide.Checked))) ? s : -1;
         }
         void StopPlay() { player.Stop(); playBase = -1; aiPlaying = false; if (rec == null) kBase = -1; wave.Playhead = -1; wave.Invalidate(); KaraokeTick(); }
 
@@ -932,6 +933,7 @@ namespace Dandi
                 var r = await Task.Run(() => { var s = Composer.Compose(idea); return (s, Composer.Render(s, true, true), Composer.Render(s, true, false)); });
                 song = r.s; songFull = r.Item2; songBack = r.Item3; songSing = null; KaraokeRefresh();
                 if (HumanSinger.Available && cboGuideVoice.SelectedIndex < 2) cboGuideVoice.SelectedIndex = song.Idea?.Voice == "여자" ? 0 : 1;
+                else if (AceSinger.Available && cboGuideVoice.SelectedIndex >= 3) cboGuideVoice.SelectedIndex = song.Idea?.Voice == "여자" ? 3 : 4;
                 numBpm.Value = song.Bpm;
                 txtChart.Text = (song.Summary + "\r\n\r\n" + "멜로디 음역: " + (song.Melody.Count > 0 ? Dsp.NoteName(song.Melody.Min(n => n.Midi)) + " ~ " + Dsp.NoteName(song.Melody.Max(n => n.Midi)) : "-") + "\r\n\r\n" + song.Chart).Replace("\r\n", "\n").Replace("\n", "\r\n");
                 Busy(false, "✔ 작곡 끝: " + song.Summary + "  → [▶ 반주+멜로디]로 들어 보세요.");
